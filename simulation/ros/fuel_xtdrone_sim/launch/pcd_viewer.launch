@@ -1,0 +1,12 @@
+<launch>
+  <arg name="pcd_file"/>
+
+  <node pkg="pcl_ros" type="pcd_to_pointcloud" name="saved_pcd_publisher"
+        args="$(arg pcd_file) 1.0" output="screen">
+    <param name="frame_id" value="map"/>
+    <remap from="cloud_pcd" to="/saved_map/points"/>
+  </node>
+
+  <node pkg="rviz" type="rviz" name="saved_pcd_rviz"
+        args="-d $(find fuel_xtdrone_sim)/config/pcd_view.rviz" output="screen"/>
+</launch>

@@ -1,0 +1,4 @@
+# Simulation-only override. With a 0.2 m map resolution, FUEL rounds the
+# inflation radius up to whole voxels; 0.2 m therefore inflates by one voxel.
+sdf_map:
+  obstacles_inflation: 0.2

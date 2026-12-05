@@ -1,0 +1,7 @@
+/.vscode/
+*.vscode/
+*.clang-format
+
+/utils/lkh_tsp_solver/resource/*.par
+/utils/lkh_tsp_solver/resource/*.tsp
+/utils/lkh_tsp_solver/resource/*.txt

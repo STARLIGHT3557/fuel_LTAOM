@@ -1,0 +1,16 @@
+# T_body_lidar: X forward, Y left, Z up. Positive pitch points +X down.
+# Raised above Iris collision geometry. This translation is simulation-specific.
+position: [0.13, 0.0, 0.23]
+rpy_degrees: [0.0, 15.0, 0.0]
+frame: mid360
+topic: /iris_0/mid360/points
+update_rate: 10.0
+# 200 kpoints/s before the same factor-three point reduction as the LIO input.
+samples_per_scan: 20000
+point_stride: 3
+min_range: 0.4
+mapping_min_range: 0.6
+max_range: 40.0
+# Keep the same planning FOV as fuel_bridge/config/exploration.yaml.
+min_elevation: -0.122173
+max_elevation: 0.907571

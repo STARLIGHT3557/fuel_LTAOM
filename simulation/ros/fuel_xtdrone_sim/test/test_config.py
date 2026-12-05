@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Verify physical mounting and mapping/FOV extrinsics share one convention."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import yaml
+
+PACKAGE = Path(__file__).resolve().parents[1]
+WORKSPACE = PACKAGE.parents[2]
+SIMULATION = PACKAGE.parents[1]
+
+
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+sim = module('simulation', PACKAGE / 'scripts/prepare_simulation.py')
+real = module('realflight', WORKSPACE / 'src/fuel_bridge/scripts/prepare_realflight.py')
+
+
+class SimulationConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.sensor = sim.load_sensor(PACKAGE / 'config/sensor.yaml')
+
+    def test_mount_matches_real_aircraft_rotation(self):
+        config = yaml.safe_load((WORKSPACE / 'src/realflight_modules/faster-lio/faster-lio/config/mid360.yaml').read_text())
+        actual = real.derive(config)['perception_utils']
+        expected = sim.sensor_config(self.sensor)['perception_utils']
+        for key in ('lidar_roll', 'lidar_pitch', 'lidar_yaw'):
+            self.assertAlmostEqual(actual[key], expected[key])
+        forward = sim.rotation(self.sensor['rpy_degrees']) @ np.array([1, 0, 0])
+        self.assertLess(forward[2], 0)  # +X points down, not up.
+
+    def test_raw_lidar_cloud_and_ray_origin_share_extrinsics(self):
+        config = sim.sensor_config(self.sensor)
+        r = np.array(config['cloud_rotation']).reshape(3, 3)
+        t = np.array(config['cloud_translation'])
+        fov = config['perception_utils']
+        np.testing.assert_allclose(r.T @ r, np.eye(3), atol=1e-12)
+        np.testing.assert_allclose(t, [fov['lidar_x'], fov['lidar_y'], fov['lidar_z']])
+        # A forward ground hit must map to the horizontal world ground once.
+        point = np.array([4, 0, -1.23])
+        local = r.T @ (point - t)
+        np.testing.assert_allclose(r @ local + t, point, atol=1e-12)
+        self.assertGreater(np.linalg.norm(r @ (r @ local + t) + t - point), 0.5)
+
+    def test_sensor_rejects_invalid_parameters(self):
+        for key, bad in [('point_stride', 0), ('max_range', -1), ('rpy_degrees', [0, float('nan'), 0])]:
+            config = dict(self.sensor, **{key: bad})
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'sensor.yaml'
+                path.write_text(yaml.safe_dump(config))
+                with self.assertRaises(ValueError):
+                    sim.load_sensor(path)
+
+    def test_model_mount_is_applied_once_and_has_no_mapping_stream(self):
+        import os
+        px4 = Path(os.environ.get('PX4_ROOT', str(Path.home() / 'PX4-Autopilot')))
+        tree = sim.prepare_model(px4, self.sensor, PACKAGE / 'scan_mode/mid360.csv')
+        link = tree.getroot().find("model/link[@name='mid360_link']")
+        physical_pose = list(map(float, link.findtext('pose').split()))
+        self.assertAlmostEqual(physical_pose[4], np.pi / 12)
+        self.assertEqual(link.findtext('sensor/pose'), '0 0 0 0 0 0')
+        self.assertIsNone(link.find('collision'))
+        self.assertIsNone(link.find('sensor/plugin/mapping_topic'))
+
+    def test_world_retains_obstacles_and_fixes_ceiling(self):
+        import os
+        for scene in ('indoor2', 'indoor3', 'indoor4'):
+            with self.subTest(scene=scene):
+                original = ET.parse(SIMULATION / 'worlds' / (scene + '.world'))
+                tree = sim.prepare_world(SIMULATION / 'worlds', scene)
+                world = tree.getroot().find('world')
+                self.assertIsNone(world.find('state'))
+                self.assertEqual(world.findtext("model[@name='ceiling']/static"), 'true')
+                self.assertEqual(len(original.findall('.//collision')), len(tree.findall('.//collision')))
+                self.assertEqual(world.find('physics').get('type'), 'ode')
+
+    def test_indoor4_exploration_bounds_stay_within_maze_extent(self):
+        launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
+        args = {arg.get('name'): arg.get('default') for arg in launch.findall('arg')}
+        self.assertIn("'indoor4': -29.5", args['box_min_x'])
+        self.assertIn("'indoor4': 28.5", args['box_max_x'])
+        self.assertIn("'indoor4': -26.0", args['box_min_y'])
+        self.assertIn("'indoor4': 26.0", args['box_max_y'])
+
+    def test_simulation_defaults_to_one_meter_per_second(self):
+        launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
+        args = {arg.get('name'): arg.get('default') for arg in launch.findall('arg')}
+        self.assertEqual(args['max_vel'], '1.0')
+        run_script = (SIMULATION / 'run.sh').read_text()
+        self.assertIn('simulation_max_vel=1.0', run_script)
+
+    def test_simulation_uses_full_mid360_horizontal_fov(self):
+        launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
+        view_arg = launch.find("arg[@name='view_config']")
+        self.assertEqual(view_arg.get('default'), '$(find fuel_xtdrone_sim)/config/view_crop.yaml')
+        fuel_include = launch.find("include[@file=\"$(find fuel_bridge)/launch/fuel.launch\"]")
+        forwarded_args = {arg.get('name'): arg.get('value') for arg in fuel_include.findall('arg')}
+        self.assertEqual(forwarded_args['view_config'], '$(arg view_config)')
+        config = yaml.safe_load((PACKAGE / 'config/view_crop.yaml').read_text())
+        self.assertFalse(config['view_crop']['enabled'])
+        self.assertEqual(config['view_crop']['horizontal_fov_deg'], 360.0)
+
+    def test_simulation_uses_voxel_aligned_obstacle_inflation_override(self):
+        launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
+        exploration_arg = launch.find("arg[@name='exploration_config']")
+        self.assertEqual(exploration_arg.get('default'),
+                         '$(find fuel_xtdrone_sim)/config/exploration.yaml')
+        fuel_include = launch.find("include[@file=\"$(find fuel_bridge)/launch/fuel.launch\"]")
+        forwarded_args = {arg.get('name'): arg.get('value') for arg in fuel_include.findall('arg')}
+        self.assertEqual(forwarded_args['exploration_config'], '$(arg exploration_config)')
+
+        fuel_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/fuel.launch').getroot()
+        self.assertIsNotNone(fuel_launch.find(
+            ".//rosparam[@ns='exploration_node'][@file='$(arg exploration_config)']"))
+        config = yaml.safe_load((PACKAGE / 'config/exploration.yaml').read_text())
+        self.assertEqual(config['sdf_map']['obstacles_inflation'], 0.2)
+
+    def test_map_reuse_is_opt_in_and_wired_through_simulation_launch(self):
+        simulation_launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
+        sim_args = {arg.get('name'): arg.get('default') for arg in simulation_launch.findall('arg')}
+        self.assertEqual(sim_args['session'], 'fresh')
+        self.assertEqual(sim_args['ltaom_session'], '$(arg session)')
+        self.assertEqual(sim_args['ltaom_enabled'], 'false')
+        self.assertEqual(sim_args['ltaom_localize'], 'false')
+        run_script = (SIMULATION / 'run.sh').read_text()
+        self.assertIn('save|load) simulation_ltaom_enabled=true', run_script)
+        self.assertIn('fresh) simulation_ltaom_enabled=false', run_script)
+        self.assertIn('"$simulation_session" == load', run_script)
+        self.assertIn('simulation_fuel_world_frame="$simulation_ltaom_world_frame"', run_script)
+        self.assertIn('simulation_odom_topic=/ltaom/odom_aligned', run_script)
+        self.assertIn('fuel_world_frame:="$simulation_fuel_world_frame"', run_script)
+        self.assertIn('odom_topic:="$simulation_odom_topic"', run_script)
+        self.assertEqual(sim_args['fuel_world_frame'], 'map')
+        self.assertEqual(sim_args['odom_topic'], '/iris_0/mavros/local_position/odom')
+        scene_node = simulation_launch.find(
+            "node[@name='fuel_xtdrone_simulation_scene']")
+        self.assertIsNotNone(scene_node)
+        self.assertEqual(scene_node.find("param[@name='frame_id']").get('value'),
+                         '$(arg fuel_world_frame)')
+        self.assertEqual(sim_args['map_prior_dir'], '$(arg runtime_dir)/maps')
+        fuel_include = simulation_launch.find("include[@file=\"$(find fuel_bridge)/launch/fuel.launch\"]")
+        forwarded_args = {arg.get('name'): arg.get('value') for arg in fuel_include.findall('arg')}
+        self.assertEqual(forwarded_args['session'], '$(arg session)')
+        self.assertEqual(forwarded_args['map_prior_dir'], '$(arg map_prior_dir)')
+        self.assertEqual(forwarded_args['map_ground_height'], '-1.0')
+        self.assertEqual(forwarded_args['virtual_ceil_height'], '2.5')
+        ltaom_include = simulation_launch.find(
+            "include[@file=\"$(find fuel_bridge)/launch/ltaom_backend.launch\"]")
+        ltaom_args = {arg.get('name'): arg.get('value') for arg in ltaom_include.findall('arg')}
+        self.assertEqual(ltaom_args['session'], '$(arg ltaom_session)')
+        self.assertEqual(ltaom_args['cloud_topic'], '/fuel/cloud_localization')
+        self.assertEqual(ltaom_args['stop_after_localization'], '$(arg ltaom_localize)')
+        self.assertEqual(forwarded_args['require_localization'], '$(arg ltaom_localize)')
+        self.assertEqual(forwarded_args['publish_localization_cloud'], '$(arg ltaom_enabled)')
+
+        ltaom_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/ltaom_backend.launch').getroot()
+        supervisor = ltaom_launch.find("node[@name='ltaom_localization_supervisor']")
+        self.assertEqual(supervisor.get('if'), '$(arg stop_after_localization)')
+        self.assertEqual(supervisor.get('type'), 'ltaom_localization_supervisor.py')
+
+        fuel_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/fuel.launch').getroot()
+        fuel_args = {arg.get('name'): arg.get('default') for arg in fuel_launch.findall('arg')}
+        self.assertEqual(fuel_args['session'], 'fresh')
+        self.assertEqual(fuel_args['map_ground_height'], '-70.0')
+        self.assertIsNotNone(fuel_launch.find(
+            ".//param[@name='exploration_node/sdf_map/ground_height']"))
+        self.assertIn("'load': arg('map_prior_dir') + '/map_prior/occ_map.bin'",
+                      fuel_args['map_load_path'])
+        self.assertIn("'save': arg('map_prior_dir') + '/map_prior/occ_map.bin'",
+                      fuel_args['map_save_path'])
+        self.assertIn("'load': arg('map_prior_dir') + '/map_prior/merged_map.pcd'",
+                      fuel_args['pcd_load_path'])
+        self.assertIsNotNone(fuel_launch.find(".//param[@name='exploration_node/map_ros/pcd_save_path']"))
+        self.assertIsNotNone(fuel_launch.find(".//param[@name='multisession/map_save_topic']"))
+        self.assertIsNotNone(fuel_launch.find(".//param[@name='session']"))
+
+    def test_offline_pcd_viewer_publishes_to_preconfigured_rviz_topic(self):
+        launch = ET.parse(PACKAGE / 'launch/pcd_viewer.launch').getroot()
+        publisher = launch.find("node[@name='saved_pcd_publisher']")
+        self.assertEqual(publisher.get('pkg'), 'pcl_ros')
+        self.assertEqual(publisher.get('type'), 'pcd_to_pointcloud')
+        self.assertEqual(publisher.find("param[@name='frame_id']").get('value'), 'map')
+        self.assertEqual(publisher.find("remap[@from='cloud_pcd']").get('to'),
+                         '/saved_map/points')
+
+        config = (PACKAGE / 'config/pcd_view.rviz').read_text()
+        self.assertIn('Fixed Frame: map', config)
+        self.assertIn('Topic: /saved_map/points', config)
+
+    def test_simulation_rviz_displays_static_maze_geometry(self):
+        config = (WORKSPACE / 'src/fuel_bridge/config/fuel.rviz').read_text()
+        self.assertIn('Name: indoor4 Gazebo scene', config)
+        self.assertIn('Marker Topic: /fuel_xtdrone_simulation_scene/markers', config)
+
+
+if __name__ == '__main__':
+    unittest.main()

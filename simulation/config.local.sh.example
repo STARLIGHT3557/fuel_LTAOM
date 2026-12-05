@@ -1,0 +1,4 @@
+# Copy to config.local.sh for machine-specific settings (ignored by Git).
+export PX4_ROOT="$HOME/PX4-Autopilot"
+# export PX4_BUILD_DIR="$PX4_ROOT/build/px4_sitl_default"
+# export FUEL_BUILD_JOBS=2

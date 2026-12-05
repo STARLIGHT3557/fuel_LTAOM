@@ -1,0 +1,5 @@
+# The simulated MID360 provides a full 360-degree horizontal scan.
+# Keep all azimuths during exploration so map input matches the FUEL lidar model.
+view_crop:
+  enabled: false
+  horizontal_fov_deg: 360.0

@@ -1,0 +1,93 @@
+<launch>
+  <!-- 实飞入口：控制器 + FUEL。以下参数都可以在启动命令后用 名称:=值 临时覆盖，
+       例如 bash start_realflight.sh max_vel:=0.5 rviz:=false。
+       参数说明见 docs/REALFLIGHT_PARAMETERS.md。 -->
+  <!-- 雷达外参，由 fuel_realflight.sh 调用 prepare_realflight.py 从 LIO 配置自动生成。 -->
+  <arg name="sensor_config"/>
+  <!-- 控制器增益与悬停油门 -->
+  <arg name="controller_params" default="$(find fuel_bridge)/config/uav_controller_realflight.yaml"/>
+  <!-- 返航点、电量阈值与超时 -->
+  <arg name="mission_config" default="$(find fuel_bridge)/config/mission.yaml"/>
+  <!-- 相机视野裁剪 -->
+  <arg name="view_config" default="$(find fuel_bridge)/config/view_crop.yaml"/>
+  <!-- 普通模式使用 MAVROS 坐标；LTAOM 模式使用独立的全局 map 坐标。 -->
+  <arg name="ltaom_enabled" default="false"/>
+  <arg name="world_frame"
+       default="$(eval 'ltaom_map' if arg('ltaom_enabled') == 'true' else 'map')"/>
+  <arg name="control_frame" default="map"/>
+  <arg name="odom_topic"
+       default="$(eval '/ltaom/odom_aligned' if arg('ltaom_enabled') == 'true' else '/mavros/local_position/odom')"/>
+  <!-- MAVROS 里程计速度在机体系，规划需要转换到世界系 -->
+  <arg name="odom_twist_in_body"
+       default="$(eval 'false' if arg('ltaom_enabled') == 'true' else 'true')"/>
+  <!-- Faster-LIO 去畸变点云（LIO IMU 坐标系） -->
+  <arg name="cloud_topic" default="/laserMapping/cloud_registered_body"/>
+  <arg name="battery_topic" default="/mavros/battery"/>
+  <arg name="session" default="fresh"/>
+  <arg name="map_prior_dir" default="$(env HOME)/fuel_sim_logs"/>
+  <arg name="map_save_topic" default="/save_occ_map"/>
+  <arg name="localization_topic" default="/ltaom/localized"/>
+  <arg name="map_to_control_topic" default="/ltaom/map_to_odom"/>
+  <!-- FUEL 地图尺寸（m）。地图以原点为中心：x、y 范围为 ±size/2，z 从 ground_height 起；
+       必须完整包含下面的探索边界。 -->
+  <arg name="map_size_x" default="100.0"/>
+  <arg name="map_size_y" default="100.0"/>
+  <arg name="map_size_z" default="150.0"/>
+  
+  <arg name="box_min_x" default="-1.0"/>
+  <arg name="box_min_y" default="-2.0"/>
+  <arg name="box_min_z" default="0.1"/>
+  <arg name="box_max_x" default="20.0"/>
+  <arg name="box_max_y" default="18.0"/>
+  <arg name="box_max_z" default="2.0"/>
+  <!-- 规划最大速度（m/s）和加速度（m/s²） -->
+  <arg name="max_vel" default="1.5"/>
+  <arg name="max_acc" default="0.8"/>
+  <!-- 是否启动 FUEL 的 RViz，无图形环境时设为 false -->
+  <arg name="rviz" default="true"/>
+
+  <param name="use_sim_time" value="false"/>
+  <include if="$(arg ltaom_enabled)" file="$(find fuel_bridge)/launch/ltaom_backend.launch">
+    <arg name="session" value="$(arg session)"/>
+    <arg name="map_prior_dir" value="$(arg map_prior_dir)"/>
+    <arg name="world_frame" value="$(arg world_frame)"/>
+    <arg name="control_frame" value="$(arg control_frame)"/>
+    <arg name="map_to_control_topic" value="$(arg map_to_control_topic)"/>
+    <arg name="cloud_topic" value="/fuel/cloud_localization"/>
+  </include>
+  <include file="$(find uav_controller)/launch/geometric_controller.launch">
+    <arg name="params_file" value="$(arg controller_params)"/>
+  </include>
+  <!-- 实飞固定为 FUEL 直接轨迹模式：空中切 OFFBOARD 后悬停，只执行任务管理器授权的轨迹。 -->
+  <param name="geometric_controller_node/fsm/direct_trajectory" value="true"/>
+  <param name="geometric_controller_node/fsm/position_step" value="false"/>
+  <include file="$(find fuel_bridge)/launch/fuel.launch">
+    <arg name="sensor_config" value="$(arg sensor_config)"/>
+    <arg name="mission_config" value="$(arg mission_config)"/>
+    <arg name="view_config" value="$(arg view_config)"/>
+    <arg name="world_frame" value="$(arg world_frame)"/>
+    <arg name="control_frame" value="$(arg control_frame)"/>
+    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="odom_twist_in_body" value="$(arg odom_twist_in_body)"/>
+    <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="battery_topic" value="$(arg battery_topic)"/>
+    <arg name="session" value="$(arg session)"/>
+    <arg name="map_prior_dir" value="$(arg map_prior_dir)"/>
+    <arg name="map_save_topic" value="$(arg map_save_topic)"/>
+    <arg name="require_localization" value="$(arg ltaom_enabled)"/>
+    <arg name="localization_topic" value="$(arg localization_topic)"/>
+    <arg name="map_to_control_topic" value="$(arg map_to_control_topic)"/>
+    <arg name="map_size_x" value="$(arg map_size_x)"/>
+    <arg name="map_size_y" value="$(arg map_size_y)"/>
+    <arg name="map_size_z" value="$(arg map_size_z)"/>
+    <arg name="box_min_x" value="$(arg box_min_x)"/>
+    <arg name="box_min_y" value="$(arg box_min_y)"/>
+    <arg name="box_min_z" value="$(arg box_min_z)"/>
+    <arg name="box_max_x" value="$(arg box_max_x)"/>
+    <arg name="box_max_y" value="$(arg box_max_y)"/>
+    <arg name="box_max_z" value="$(arg box_max_z)"/>
+    <arg name="max_vel" value="$(arg max_vel)"/>
+    <arg name="max_acc" value="$(arg max_acc)"/>
+    <arg name="rviz" value="$(arg rviz)"/>
+  </include>
+</launch>

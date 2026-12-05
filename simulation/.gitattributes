@@ -1,0 +1,7 @@
+# Preserve imported resource bytes and their recorded SHA-256 values.
+worlds/** -text
+models/** -text
+licenses/** -text
+ros/fuel_xtdrone_sim/scan_mode/** -text
+ros/fuel_xtdrone_sim/src/livox_ode_multiray_shape.cpp -text
+ros/fuel_xtdrone_sim/include/livox_laser_simulation/livox_ode_multiray_shape.h -text
