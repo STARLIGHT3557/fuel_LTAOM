@@ -2,3 +2,4 @@
 # inflation radius up to whole voxels; 0.2 m therefore inflates by one voxel.
 sdf_map:
   obstacles_inflation: 0.2
+  max_ray_length: 40.0

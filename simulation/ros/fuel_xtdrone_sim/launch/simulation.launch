@@ -100,7 +100,7 @@
     <arg name="map_size_y" value="64.0"/>
     <arg name="map_size_z" value="6.0"/>
     <arg name="map_ground_height" value="-1.0"/>
-    <arg name="virtual_ceil_height" value="2.5"/>
+    <arg name="virtual_ceil_height" value="-1.0"/>
     <arg name="box_min_x" value="$(arg box_min_x)"/>
     <arg name="box_max_x" value="$(arg box_max_x)"/>
     <arg name="box_min_y" value="$(arg box_min_y)"/>

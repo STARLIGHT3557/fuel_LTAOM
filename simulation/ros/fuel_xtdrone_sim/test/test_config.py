@@ -123,6 +123,7 @@ class SimulationConfigTest(unittest.TestCase):
             ".//rosparam[@ns='exploration_node'][@file='$(arg exploration_config)']"))
         config = yaml.safe_load((PACKAGE / 'config/exploration.yaml').read_text())
         self.assertEqual(config['sdf_map']['obstacles_inflation'], 0.2)
+        self.assertEqual(config['sdf_map']['max_ray_length'], 40.0)
 
     def test_map_reuse_is_opt_in_and_wired_through_simulation_launch(self):
         simulation_launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
@@ -152,7 +153,7 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertEqual(forwarded_args['session'], '$(arg session)')
         self.assertEqual(forwarded_args['map_prior_dir'], '$(arg map_prior_dir)')
         self.assertEqual(forwarded_args['map_ground_height'], '-1.0')
-        self.assertEqual(forwarded_args['virtual_ceil_height'], '2.5')
+        self.assertEqual(forwarded_args['virtual_ceil_height'], '-1.0')
         ltaom_include = simulation_launch.find(
             "include[@file=\"$(find fuel_bridge)/launch/ltaom_backend.launch\"]")
         ltaom_args = {arg.get('name'): arg.get('value') for arg in ltaom_include.findall('arg')}
