@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Stop LTAOM loop processing after localization while keeping its odom adapter."""
-import rosnode
+"""Monitor initial localization without stopping the real-time LTAOM frontend."""
 import rospy
 from geometry_msgs.msg import TransformStamped
 from std_msgs.msg import Bool
@@ -34,22 +33,11 @@ class LocalizationSupervisor:
             rospy.logwarn_throttle(5.0, "LTAOM is localized but its map transform is not fresh")
             return
 
-        targets = {"/ltaom_loop_detection", "/ltaom_loop_optimization"}
-        try:
-            active = sorted(targets.intersection(rosnode.get_node_names()))
-            if active:
-                _succeeded, failed = rosnode.kill_nodes(active)
-                if failed:
-                    rospy.logerr("Failed to stop LTAOM loop nodes: %s", ", ".join(failed))
-                    return
-                rospy.loginfo("Stopped LTAOM loop detection and optimization; odom adapter remains active")
-            else:
-                rospy.logwarn("LTAOM loop nodes were already stopped")
-        except rosnode.ROSNodeIOException as error:
-            rospy.logerr("Cannot reach ROS master to stop LTAOM loop nodes: %s", error)
-            return
         self.stopped = True
-        rospy.loginfo("定位成功，可以开始探索。可调用 /fuel/start，或在 RViz 点击 2D Nav Goal。")
+        rospy.loginfo(
+            "定位成功，可以开始探索；LTAOM PCL 回环、PGO 和 odom adapter "
+            "继续运行以提供实时位姿矫正。"
+        )
 
 
 if __name__ == "__main__":

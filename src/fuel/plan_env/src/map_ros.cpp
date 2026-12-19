@@ -248,7 +248,13 @@ void MapROS::appendToAccumulatedCloud(const pcl::PointCloud<pcl::PointXYZ>& clou
     if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z))
       accumulated_cloud_.push_back(point);
   }
-  if (accumulated_cloud_.size() > pcd_max_points_) compactAccumulatedCloud();
+  const ros::Time now = ros::Time::now();
+  if (accumulated_cloud_.size() > pcd_max_points_ &&
+      (pcd_compact_stamp_.isZero() ||
+       (now - pcd_compact_stamp_).toSec() >= 5.0)) {
+    compactAccumulatedCloud();
+    pcd_compact_stamp_ = now;
+  }
 }
 
 void MapROS::compactAccumulatedCloud() {

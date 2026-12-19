@@ -1,5 +1,23 @@
-# Simulation-only override. With a 0.2 m map resolution, FUEL rounds the
-# inflation radius up to whole voxels; 0.2 m therefore inflates by one voxel.
+# FUEL 建图与探索参数（MID360 点云），在原版 algorithm.xml 之后加载，同名参数以此为准。
+# 完整覆盖文件，不能只保留仿真差异；否则会让 upstream algorithm.xml 的
+# 0.1 m 分辨率和 4.5 m 视距重新生效。
 sdf_map:
-  obstacles_inflation: 0.2
-  max_ray_length: 40.0
+  resolution: 0.2
+  obstacles_inflation: 0.6
+  max_ray_length: 10.0
+  ground_height: -1.0
+  virtual_ceil_height: 3.5
+map_ros:
+  visualization_truncate_height: 3.5
+  visualization_truncate_low: 0.0
+  show_all_map: true
+frontier:
+  cluster_min: 30
+  min_candidate_clearance: 0.5
+  min_visib_num: 10
+perception_utils:
+  lidar_360: true
+  lidar_min_elevation: -0.122173
+  lidar_max_elevation: 0.907571
+  max_dist: 10.0
+  vis_dist: 2.0

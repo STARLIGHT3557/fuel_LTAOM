@@ -20,12 +20,12 @@
   <arg name="map_prior_dir" default="$(arg runtime_dir)/maps"/>
   <arg name="spawn_x" default="$(eval {'indoor2': -2.5, 'indoor3': -3.0, 'indoor4': 0.0}[arg('scene')])"/>
   <arg name="spawn_y" default="$(eval {'indoor2': 1.0, 'indoor3': -2.0, 'indoor4': -1.0}[arg('scene')])"/>
-  <arg name="max_vel" default="1.0"/>
+  <arg name="max_vel" default="2.0"/>
   <arg name="max_acc" default="1.0"/>
-  <arg name="box_min_x" default="$(eval {'indoor2': -7.6, 'indoor3': -6.5, 'indoor4': -29.5}[arg('scene')] - float(arg('spawn_x')))"/>
-  <arg name="box_max_x" default="$(eval {'indoor2': 7.6, 'indoor3': 7.0, 'indoor4': 28.5}[arg('scene')] - float(arg('spawn_x')))"/>
-  <arg name="box_min_y" default="$(eval {'indoor2': -5.4, 'indoor3': -5.5, 'indoor4': -26.0}[arg('scene')] - float(arg('spawn_y')))"/>
-  <arg name="box_max_y" default="$(eval {'indoor2': 5.4, 'indoor3': 13.7, 'indoor4': 26.0}[arg('scene')] - float(arg('spawn_y')))"/>
+  <arg name="box_min_x" default="$(eval {'indoor2': -7.6, 'indoor3': -6.5, 'indoor4': -15.0}[arg('scene')] - float(arg('spawn_x')))"/>
+  <arg name="box_max_x" default="$(eval {'indoor2': 7.6, 'indoor3': 7.0, 'indoor4': 14.0}[arg('scene')] - float(arg('spawn_x')))"/>
+  <arg name="box_min_y" default="$(eval {'indoor2': -5.4, 'indoor3': -5.5, 'indoor4': -15.0}[arg('scene')] - float(arg('spawn_y')))"/>
+  <arg name="box_max_y" default="$(eval {'indoor2': 5.4, 'indoor3': 13.7, 'indoor4': 13.0}[arg('scene')] - float(arg('spawn_y')))"/>
   <arg name="box_min_z" default="0.5"/>
   <arg name="box_max_z" default="2.0"/>
   <arg name="controller_params" default="$(find fuel_xtdrone_sim)/config/controller.yaml"/>
@@ -68,7 +68,9 @@
     <arg name="local_odom_topic" value="/iris_0/mavros/local_position/odom"/>
     <arg name="cloud_topic" value="/fuel/cloud_localization"/>
     <arg name="map_to_control_topic" value="/ltaom/map_to_odom"/>
-    <arg name="stop_after_localization" value="$(arg ltaom_localize)"/>
+    <!-- Initial localization is a FUEL start gate, not a reason to stop
+         the LTAOM PCL/PGO frontend or freeze odometry corrections. -->
+    <arg name="stop_after_localization" value="false"/>
   </include>
   <include file="$(find uav_controller)/launch/geometric_controller.launch">
     <arg name="params_file" value="$(arg controller_params)"/>
@@ -92,6 +94,7 @@
     <arg name="publish_localization_cloud" value="$(arg ltaom_enabled)"/>
     <arg name="odom_twist_in_body" value="true"/>
     <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="battery_enabled" value="false"/>
     <arg name="lidar_frame" value="$(arg lidar_frame)"/>
     <arg name="battery_topic" value="/iris_0/mavros/battery"/>
     <arg name="session" value="$(arg session)"/>
@@ -100,7 +103,7 @@
     <arg name="map_size_y" value="64.0"/>
     <arg name="map_size_z" value="6.0"/>
     <arg name="map_ground_height" value="-1.0"/>
-    <arg name="virtual_ceil_height" value="-1.0"/>
+    <arg name="virtual_ceil_height" value="3.5"/>
     <arg name="box_min_x" value="$(arg box_min_x)"/>
     <arg name="box_max_x" value="$(arg box_max_x)"/>
     <arg name="box_min_y" value="$(arg box_min_y)"/>

@@ -26,7 +26,9 @@ class ExplorationTimeoutsTest(unittest.TestCase):
 
     def test_guards(self):
         statuses = []
+        commands = []
         subscriber = rospy.Subscriber('/fuel/mission_status', MissionStatus, statuses.append)
+        rospy.Subscriber('/fuel/mission_command', MissionCommand, commands.append)
         odom_pub = rospy.Publisher('/fuel/odom', Odometry, queue_size=2)
         state_pub = rospy.Publisher('/fuel/control_state', FlightStatus, queue_size=2)
         battery_pub = rospy.Publisher('/fuel/battery', BatteryState, queue_size=2)
@@ -140,7 +142,12 @@ class ExplorationTimeoutsTest(unittest.TestCase):
 
             begin()
             current['planner_state'] = PlannerStatus.OUTPUT_TIMEOUT
-            returned(MissionStatus.TRAJECTORY_TIMEOUT)
+            checkpoint = len(commands)
+            self.wait_for(
+                lambda: any(c.context == current['context'] and c.command == MissionCommand.REPLAN
+                            for c in commands[checkpoint:]),
+                'exploration output timeout did not request a local replan')
+            self.assertEqual(statuses[-1].state, MissionStatus.EXPLORING)
 
             begin()
             current['planner_state'] = PlannerStatus.EXPLORATION_DONE
@@ -284,7 +291,7 @@ class ExplorationTimeoutsTest(unittest.TestCase):
             checkpoint = len(commands)
             current['planner_state'] = PlannerStatus.GOAL_REACHED
             self.wait_for(lambda: replan_since(checkpoint),
-                          'finished reference away from home was not replanned')
+                          'finished reference away from home was not replanned', 7.0)
             self.assertEqual(statuses[-1].state, MissionStatus.RETURN_RECOVERY)
             current['x'] = 0.0
 

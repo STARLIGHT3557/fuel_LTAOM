@@ -19,7 +19,7 @@ battery:
   data_timeout: 3.0      # 电量数据超过此时间未更新视为无效，单位 s。
 
 exploration:
-  auto_start_after_takeoff: true  # 地面自动起飞并完成稳定悬停后，自动启动一次探索。
+  auto_start_after_takeoff: false # 与纯仿真保持一致，由起飞后的任务授权启动探索。
   # FUEL 第一次找不到可覆盖前沿即视为探索完成。
   initial_plan_timeout: 10.0   # 开始探索后多久没有第一条轨迹就返航，单位 s。
   planner_status_timeout: 4.0  # 规划器心跳超时，探索中超时则返航，单位 s。

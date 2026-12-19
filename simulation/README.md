@@ -117,21 +117,22 @@ bash simulation/run.sh scene:=indoor3 session:=load
 `simulation.launch` 并设置 `ltaom_localize:=true`，还必须显式传入
 `fuel_world_frame:=ltaom_map odom_topic:=/ltaom/odom_aligned`。
 首次 `save` 时 FUEL 使用标准 MAVROS `map` 坐标执行探索，LTAOM 后端只为后续重定位构建先验。
-在后续 `load` 中，LTAOM 匹配历史地图并校正坐标；校正完成后 supervisor 自动停止
-`std_loop` 回环检测与 GTSAM 位姿图优化，保留轻量 `ltaom_odom_adapter` 固定变换并持续发布
-对齐里程计。之后 FUEL 单独规划和探索，保存更新后的占据图与 PCL 累积 PCD。
+在后续 `load` 中，LTAOM 匹配历史地图并校正坐标；校正完成后只解除 FUEL 的启动门控，
+继续保留 `std_loop` 回环检测与 GTSAM 位姿图优化。`ltaom_odom_adapter` 持续接收前端注入和
+回环修正并发布对齐里程计；探索规划始终由 FUEL 独立执行，不启动或切换到 FAST-LIO。
 
 ```bash
 # 首次运行：FUEL 探索，后台记录 LTAOM 重定位先验，并保存两套先验
 bash simulation/run.sh scene:=indoor4 session:=save
 
-# 后续运行：先对齐历史地图，随后自动停止回环/优化，只运行 FUEL 探索
+# 后续运行：先对齐历史地图，随后继续实时注入回环修正并由 FUEL 探索
 bash simulation/run.sh scene:=indoor4 session:=load
 ```
 
 `load` 时必须等 `/ltaom/localized` 变成 `true`，任务管理器才会授权探索。全视场定位点云通过
 `/fuel/cloud_localization` 发布；定位之前 `/fuel/cloud_world` 不进入 FUEL 地图。成功后启动终端
-应出现 supervisor 已停止 loop detection/optimization 的提示；adapter 继续提供稳定坐标变换。
+定位成功后，std_loop 回环检测、GTSAM 优化和 adapter 会继续运行；通过不断更新的 PCL 前端
+与 PGO 校正来抑制飞行过程中的位姿漂移。FUEL 不会因此切换到 LTAOM 的 FAST-LIO 探索。
 若 `localized` 长时间为 false，检查三个 LTAOM 先验文件、`/fuel/cloud_localization` 频率以及
 `simulation/runtime/maps/ltaom/lc_debug.txt` 和 `opt_debug.txt` 是否出现当前运行的新关键帧、
 回环与 PGO 日志。点云频率正常不代表重定位已成功。

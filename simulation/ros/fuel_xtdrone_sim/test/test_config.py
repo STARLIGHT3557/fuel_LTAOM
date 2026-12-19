@@ -86,17 +86,19 @@ class SimulationConfigTest(unittest.TestCase):
     def test_indoor4_exploration_bounds_stay_within_maze_extent(self):
         launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
         args = {arg.get('name'): arg.get('default') for arg in launch.findall('arg')}
-        self.assertIn("'indoor4': -29.5", args['box_min_x'])
-        self.assertIn("'indoor4': 28.5", args['box_max_x'])
-        self.assertIn("'indoor4': -26.0", args['box_min_y'])
-        self.assertIn("'indoor4': 26.0", args['box_max_y'])
+        self.assertIn("'indoor4': -15.0", args['box_min_x'])
+        self.assertIn("'indoor4': 14.0", args['box_max_x'])
+        self.assertIn("'indoor4': -15.0", args['box_min_y'])
+        self.assertIn("'indoor4': 13.0", args['box_max_y'])
 
-    def test_simulation_defaults_to_one_meter_per_second(self):
+    def test_simulation_defaults_to_two_meters_per_second(self):
         launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
         args = {arg.get('name'): arg.get('default') for arg in launch.findall('arg')}
-        self.assertEqual(args['max_vel'], '1.0')
+        self.assertEqual(args['max_vel'], '2.0')
+        self.assertEqual(args['max_acc'], '1.0')
         run_script = (SIMULATION / 'run.sh').read_text()
-        self.assertIn('simulation_max_vel=1.0', run_script)
+        self.assertIn('simulation_max_vel=2.0', run_script)
+        self.assertIn('simulation_max_acc=1.0', run_script)
 
     def test_simulation_uses_full_mid360_horizontal_fov(self):
         launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
@@ -119,20 +121,32 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertEqual(forwarded_args['exploration_config'], '$(arg exploration_config)')
 
         fuel_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/fuel.launch').getroot()
+        fuel_args = {arg.get('name'): arg.get('default') for arg in fuel_launch.findall('arg')}
+        self.assertEqual(fuel_args['battery_enabled'], 'true')
         self.assertIsNotNone(fuel_launch.find(
             ".//rosparam[@ns='exploration_node'][@file='$(arg exploration_config)']"))
         config = yaml.safe_load((PACKAGE / 'config/exploration.yaml').read_text())
-        self.assertEqual(config['sdf_map']['obstacles_inflation'], 0.2)
-        self.assertEqual(config['sdf_map']['max_ray_length'], 40.0)
+        self.assertEqual(config['sdf_map']['resolution'], 0.2)
+        self.assertEqual(config['sdf_map']['obstacles_inflation'], 0.6)
+        self.assertEqual(config['sdf_map']['max_ray_length'], 10.0)
+        self.assertEqual(config['perception_utils']['max_dist'], 10.0)
+        self.assertEqual(config['frontier']['min_candidate_clearance'], 0.5)
+        exploration = yaml.safe_load(
+            (WORKSPACE / 'src/fuel_bridge/config/exploration.yaml').read_text())
+        self.assertEqual(exploration['frontier']['min_candidate_clearance'], 0.5)
 
     def test_map_reuse_is_opt_in_and_wired_through_simulation_launch(self):
         simulation_launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
         sim_args = {arg.get('name'): arg.get('default') for arg in simulation_launch.findall('arg')}
+        self.assertEqual(sim_args['max_vel'], '2.0')
+        self.assertEqual(sim_args['max_acc'], '1.0')
         self.assertEqual(sim_args['session'], 'fresh')
         self.assertEqual(sim_args['ltaom_session'], '$(arg session)')
         self.assertEqual(sim_args['ltaom_enabled'], 'false')
         self.assertEqual(sim_args['ltaom_localize'], 'false')
         run_script = (SIMULATION / 'run.sh').read_text()
+        self.assertIn('simulation_max_vel=2.0', run_script)
+        self.assertIn('simulation_max_acc=1.0', run_script)
         self.assertIn('save|load) simulation_ltaom_enabled=true', run_script)
         self.assertIn('fresh) simulation_ltaom_enabled=false', run_script)
         self.assertIn('"$simulation_session" == load', run_script)
@@ -153,20 +167,22 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertEqual(forwarded_args['session'], '$(arg session)')
         self.assertEqual(forwarded_args['map_prior_dir'], '$(arg map_prior_dir)')
         self.assertEqual(forwarded_args['map_ground_height'], '-1.0')
-        self.assertEqual(forwarded_args['virtual_ceil_height'], '-1.0')
+        self.assertEqual(forwarded_args['virtual_ceil_height'], '3.5')
+        self.assertEqual(forwarded_args['battery_enabled'], 'false')
         ltaom_include = simulation_launch.find(
             "include[@file=\"$(find fuel_bridge)/launch/ltaom_backend.launch\"]")
         ltaom_args = {arg.get('name'): arg.get('value') for arg in ltaom_include.findall('arg')}
         self.assertEqual(ltaom_args['session'], '$(arg ltaom_session)')
         self.assertEqual(ltaom_args['cloud_topic'], '/fuel/cloud_localization')
-        self.assertEqual(ltaom_args['stop_after_localization'], '$(arg ltaom_localize)')
+        self.assertEqual(ltaom_args['stop_after_localization'], 'false')
         self.assertEqual(forwarded_args['require_localization'], '$(arg ltaom_localize)')
         self.assertEqual(forwarded_args['publish_localization_cloud'], '$(arg ltaom_enabled)')
 
         ltaom_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/ltaom_backend.launch').getroot()
-        supervisor = ltaom_launch.find("node[@name='ltaom_localization_supervisor']")
-        self.assertEqual(supervisor.get('if'), '$(arg stop_after_localization)')
-        self.assertEqual(supervisor.get('type'), 'ltaom_localization_supervisor.py')
+        adapter = ltaom_launch.find("node[@name='ltaom_odom_adapter']")
+        freeze = adapter.find("param[@name='freeze_correction_after_localization']")
+        self.assertEqual(freeze.get('value'), 'false')
+        self.assertIsNone(ltaom_launch.find("node[@name='ltaom_localization_supervisor']"))
 
         fuel_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/fuel.launch').getroot()
         fuel_args = {arg.get('name'): arg.get('default') for arg in fuel_launch.findall('arg')}
@@ -197,10 +213,11 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertIn('Fixed Frame: map', config)
         self.assertIn('Topic: /saved_map/points', config)
 
-    def test_simulation_rviz_displays_static_maze_geometry(self):
+    def test_simulation_rviz_matches_reference_layout(self):
         config = (WORKSPACE / 'src/fuel_bridge/config/fuel.rviz').read_text()
-        self.assertIn('Name: indoor4 Gazebo scene', config)
-        self.assertIn('Marker Topic: /fuel_xtdrone_simulation_scene/markers', config)
+        self.assertIn('Fixed Frame: world', config)
+        self.assertIn('Topic: /sdf_map/occupancy_all', config)
+        self.assertIn('Topic: /fuel/cloud_hits_world', config)
 
 
 if __name__ == '__main__':

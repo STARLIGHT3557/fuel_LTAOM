@@ -26,8 +26,8 @@ simulation_ltaom_world_frame=ltaom_map
 simulation_fuel_world_frame=""
 simulation_odom_topic=""
 simulation_session=save
-simulation_max_vel=1.0
-simulation_max_acc=0.4
+simulation_max_vel=2.0
+simulation_max_acc=1.0
 simulation_launch_args=()
 for simulation_arg in "$@"; do
   case "$simulation_arg" in

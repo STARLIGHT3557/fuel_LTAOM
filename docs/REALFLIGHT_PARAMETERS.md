@@ -158,8 +158,8 @@ rosservice call /fuel/return_home "{}"   # 人工返航
 | `battery/enabled` | true | 是否启用低电量返航 | |
 | `battery/data_timeout` | 3.0 | 电量数据超过此时间未更新视为无效（s） | |
 | `status_log_period` | 2.0 | 状态行打印周期（s） | |
-| `exploration/initial_plan_timeout` | 10.0 | 开始探索后多久没有第一条轨迹就返航（s） | 地图很大时规划变慢，可适当增大 |
-| `exploration/planner_status_timeout` | 4.0 | 规划器心跳超时（s），探索中超时则返航 | |
+| `exploration/initial_plan_timeout` | 20.0 | 开始探索后多久没有第一条轨迹就返航（s） | 地图很大时规划变慢，可继续增大 |
+| `exploration/planner_status_timeout` | 10.0 | 规划器心跳超时（s），探索中超时则返航 | 复杂或高负载环境可继续增大 |
 | `return_home/replan_period` | 1.0 | 返航中途分段重规划周期（s） | |
 | `return_home/retry_interval` | 1.0 | 返航超时后重新请求规划的间隔（s） | |
 | `return_home/planning_timeout` | 10.0 | 第一条返航轨迹的最长等待时间（s） | |
@@ -221,7 +221,7 @@ rosservice call /fuel/return_home "{}"   # 人工返航
 | `min_range` | 0.6 | 去掉离雷达原点小于此距离的点（m），主要是机架和桨叶 | 地图里出现机身“鬼影”时增大 |
 | `data_timeout` | 0.5 | 点云、里程计、控制器状态的新鲜度要求（s） | |
 | `command_timeout` | 0.5 | 规划指令超过此时间未更新则请求悬停（s） | |
-| `planning_timeout` | 10.0 | 任务开始后等待第一条指令的最长时间（s） | |
+| `planning_timeout` | 20.0 | 任务开始后等待第一条指令的最长时间（s） | |
 
 ### 8.2 `src/fuel_bridge/config/view_crop.yaml`
 

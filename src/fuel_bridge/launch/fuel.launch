@@ -11,6 +11,7 @@
   <arg name="odom_twist_in_body" default="true"/>
   <arg name="cloud_topic" default="/laserMapping/cloud_registered_body"/>
   <arg name="battery_topic" default="/mavros/battery"/>
+  <arg name="battery_enabled" default="true"/>
   <!-- Map persistence mode: fresh, save a new map, or load and extend an existing map. -->
   <arg name="session" default="fresh"/>
   <arg name="map_prior_dir" default="$(env HOME)/fuel_sim_logs"/>
@@ -95,6 +96,7 @@
     <node pkg="fuel_bridge" type="mission_manager_node" name="mission_manager"
           output="screen" required="true">
       <rosparam command="load" file="$(arg mission_config)"/>
+      <param name="battery/enabled" value="$(arg battery_enabled)"/>
       <param name="session" value="$(arg session)"/>
       <param name="require_localization" value="$(arg require_localization)"/>
       <param name="multisession/map_save_topic" value="$(arg map_save_topic)"/>

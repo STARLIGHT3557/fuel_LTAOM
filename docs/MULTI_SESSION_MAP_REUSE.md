@@ -32,8 +32,9 @@ bash simulation/run.sh scene:=indoor4 session:=save
 
 - **LTAOM 后端**：`save/load` 模式默认启动，`fresh` 默认不启动。首轮 `save` 时 FUEL 使用
   MAVROS 本地坐标探索；LTAOM 只生成下一次定位需要的先验，不把位姿校正用于 FUEL 控制。
-  后续 `load` 时先做历史地图重定位，定位成功后自动停止 PCL 回环检测和 GTSAM 优化，
-  保留轻量 odom adapter，再由 FUEL 独立探索。`ltaom_enabled:=false` 可关闭整个后端。
+  后续 `load` 时先做历史地图重定位，定位成功后继续保留 PCL 回环检测、GTSAM 优化和
+  odom adapter，只解除 FUEL 的启动门控；探索规划始终由 FUEL 独立执行。
+  `ltaom_enabled:=false` 可关闭整个后端。
   `ltaom_session` 默认跟随 FUEL 的 `session`。
 - **占据地图**：FUEL 的 SDF 占据图，文件为 `map_prior/occ_map.bin`。
 - **点云地图**：世界坐标系下 `/fuel/cloud_world` 的累积点云，文件为
@@ -50,9 +51,9 @@ bash simulation/run.sh scene:=indoor4 session:=save
   初始重定位使用桥接发布的 `/fuel/cloud_localization` 全视场点云；这条流不受 FUEL
   地图更新门控影响。`/fuel/cloud_world` 仍会等 `/ltaom/localized=true` 后才发布，避免未对齐
   点云污染已加载的 FUEL 地图。
-- **定位后降算力**：第二次 `load` 定位成功、最终 map transform 发布后，自动关闭
-  `/ltaom_loop_detection` 和 `/ltaom_loop_optimization`；`/ltaom_odom_adapter` 继续以冻结的校正
-  发布对齐里程计。此后不再有新的 LTAOM 回环修正。
+- **定位后的实时矫正**：第二次 `load` 定位成功、最终 map transform 发布后，只解除探索门控，
+  不关闭 `/ltaom_loop_detection` 和 `/ltaom_loop_optimization`；
+  `/ltaom_odom_adapter` 继续接收新的 PGO 回环修正并发布对齐里程计，以抑制飞行漂移。
 - **LTAOM 先验更新范围**：后续运行会继续更新 FUEL 的占据图和 `merged_map.pcd`，但由于定位后
   关闭了 LTAOM 检测/优化节点，`ltaom/map_prior/` 仍是首次 `save` 生成的定位先验，不会随
   后续探索扩展。重复运行应保持相同出生位置，并确保首次先验包含可用于重定位的共同区域。
@@ -230,8 +231,9 @@ MapROS: loaded prior PCD .../map_prior/merged_map.pcd (... points)
 rostopic echo -n 1 /ltaom/localized
 ```
 
-只有状态为 `true` 才表示坐标对齐完成；随后 supervisor 会停止 LTAOM 回环检测与优化节点，
-并保留 adapter 固定变换。启动终端会打印“定位成功，可以开始探索”。确认无人机已进入
+只有状态为 `true` 才表示坐标对齐完成；随后只解除 FUEL 的探索门控，LTAOM 回环检测、
+优化节点和 odom adapter 会继续运行，以便探索过程中持续注入实时位姿修正。
+启动终端会打印“定位成功，可以开始探索”。确认无人机已进入
 OFFBOARD 且控制器状态正常后，可等待任务管理器自动启动，或手动调用：
 
 ```bash

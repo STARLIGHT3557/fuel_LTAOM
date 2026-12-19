@@ -554,8 +554,9 @@ class MissionManager {
         beginReturn(uav_mission_msgs::MissionStatus::EXPLORATION_DONE,
                     "exploration completed; preparing return");
       } else if (msg->state == uav_mission_msgs::PlannerStatus::OUTPUT_TIMEOUT) {
-        beginReturn(uav_mission_msgs::MissionStatus::TRAJECTORY_TIMEOUT,
-                    "exploration trajectory output timed out");
+        explore_replan_requested_ = true;
+        detail_ = "exploration reference too far; replanning from the aircraft";
+        publishStatus(detail_);
       }
     } else if (returning()) {
       if (msg->state == uav_mission_msgs::PlannerStatus::FAILED) {
@@ -579,6 +580,7 @@ class MissionManager {
       using Trajectory = uav_mission_msgs::TrajectoryStatus;
       if (msg->state == Trajectory::ACTIVE && msg->trajectory_id > last_active_trajectory_) {
         last_active_trajectory_ = msg->trajectory_id;
+        explore_replan_requested_ = false;
         explore_trajectory_ready_ = true;
         explore_segment_finished_ = false;
         explore_plan_failed_ = false;
@@ -710,6 +712,12 @@ class MissionManager {
         beginReturn(uav_mission_msgs::MissionStatus::EXPLORE_PLAN_TIMEOUT,
                     "initial exploration trajectory timed out");
       }
+      if (explore_replan_requested_ &&
+          (last_replan_request_.isZero() || now < last_replan_request_ ||
+           (now - last_replan_request_).toSec() >= return_retry_interval_)) {
+        publishCommand(uav_mission_msgs::MissionCommand::REPLAN);
+        last_replan_request_ = now;
+      }
     }
     if (returning()) {
       // The planning deadline ends at the first ACTIVE event, even if a later
@@ -803,6 +811,7 @@ class MissionManager {
   uint32_t recovery_attempts_{0};
   uint8_t recovery_reason_{uav_mission_msgs::MissionStatus::REASON_NONE};
   bool replan_requested_{false};
+  bool explore_replan_requested_{false};
   double position_tolerance_{0.20}, speed_tolerance_{0.15}, stable_time_{1.5}, data_timeout_{0.5};
   double battery_percentage_{std::numeric_limits<double>::quiet_NaN()};
   uint64_t manager_epoch_{0}, last_mission_id_{0};

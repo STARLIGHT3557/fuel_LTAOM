@@ -475,7 +475,11 @@ class FuelBridge {
   // so its reference can be metres away by the time it is forwarded again. A controller that is
   // not following a trajectory would fly straight at it, past any obstacle. While following one,
   // a growing distance is ordinary tracking error and must not interrupt the flight.
-  bool referenceJumps(const quadrotor_msgs::PositionCommand& msg) const {
+  bool referenceJumps(const uav_controller::TrajectorySetpoint& msg) const {
+    // The first exploration waypoint is commonly several metres away while
+    // the aircraft is holding after takeoff. FUEL owns the exploration
+    // replanning and must not reject that normal first reference.
+    if (context_.task_type == uav_mission_msgs::TaskContext::EXPLORE) return false;
     if (!last_command_.isZero() && state_.phase != "HOLD") return false;
     const auto& aircraft = odom_.pose.pose.position;
     const Eigen::Vector3d offset(msg.position.x - aircraft.x, msg.position.y - aircraft.y,
@@ -495,18 +499,6 @@ class FuelBridge {
                         msg->yaw, msg->yaw_dot}) {
       if (!std::isfinite(value)) return;
     }
-    if (referenceJumps(*msg)) {
-      // Reported until a new trajectory arrives: mission_manager answers with a REPLAN, which
-      // makes FUEL plan from the measured state, or with a return if this was exploration.
-      if (!fresh(last_jump_report_, 0.5)) {
-        ROS_WARN("Refusing a reference more than %.2f m from the aircraft; waiting for a replan",
-                 reference_jump_limit_);
-        publishPlannerStatus(uav_mission_msgs::PlannerStatus::OUTPUT_TIMEOUT,
-                             "reference too far from the aircraft; replanning from its position");
-        last_jump_report_ = ros::Time::now();
-      }
-      return;
-    }
     uav_controller::TrajectorySetpoint cmd;
     cmd.header = msg->header;
     cmd.context = msg->context;
@@ -519,6 +511,18 @@ class FuelBridge {
     uav_controller::TrajectorySetpoint control_cmd;
     if (!mapCommandToControl(cmd, control_cmd)) {
       ROS_WARN_THROTTLE(1.0, "Dropping map-frame trajectory: map->odom transform is unavailable");
+      return;
+    }
+    if (referenceJumps(control_cmd)) {
+      // Reported until a new trajectory arrives: mission_manager answers with a REPLAN, which
+      // makes FUEL plan from the measured state, or with a return if this was exploration.
+      if (!fresh(last_jump_report_, 0.5)) {
+        ROS_WARN("Refusing a reference more than %.2f m from the aircraft; waiting for a replan",
+                 reference_jump_limit_);
+        publishPlannerStatus(uav_mission_msgs::PlannerStatus::OUTPUT_TIMEOUT,
+                             "reference too far from the aircraft; replanning from its position");
+        last_jump_report_ = ros::Time::now();
+      }
       return;
     }
     command_pub_.publish(control_cmd);

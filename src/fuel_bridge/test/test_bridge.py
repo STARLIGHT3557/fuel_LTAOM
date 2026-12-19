@@ -338,6 +338,18 @@ class BridgeTest(unittest.TestCase):
             feed()
         self.assertTrue(start().success)
         self.wait_for(lambda: statuses[-1].state == MissionStatus.EXPLORING)
+        exploration = copy.deepcopy(statuses[-1].context)
+        cmd.context = exploration
+        cmd.trajectory_id = 1
+        cmd.position.x = 6.0
+        for _ in range(5):
+            feed()
+            cmd.header.stamp = rospy.Time.now()
+            cmd_pub.publish(cmd)
+        self.wait_for(
+            lambda: any(item.context == exploration and item.trajectory_id == 1
+                        and not item.finished for item in commands),
+            message='first exploration reference was incorrectly treated as a jump')
         for _ in range(3):
             feed(ready=False, battery=0.29)
         self.wait_for(lambda: statuses[-1].state == MissionStatus.PREPARE_RETURN,

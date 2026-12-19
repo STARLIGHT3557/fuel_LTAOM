@@ -9,6 +9,9 @@
   <arg name="cloud_topic" default="/fuel/cloud_world"/>
   <arg name="map_to_control_topic" default="/ltaom/map_to_odom"/>
   <arg name="node_start_delay" default="1.0"/>
+  <!-- Kept for launch-file compatibility. LTAOM loop processing and corrections
+       intentionally remain active after initial localization for in-flight
+       front-end injections. FUEL remains the only exploration planner. -->
   <arg name="stop_after_localization" default="false"/>
 
   <arg name="multisession_mode"
@@ -43,9 +46,8 @@
     <param name="body_odom_topic" value="$(arg body_odom_topic)"/>
     <param name="local_odom_topic" value="$(arg local_odom_topic)"/>
     <param name="transform_topic" value="$(arg map_to_control_topic)"/>
-    <param name="freeze_correction_after_localization" value="$(arg stop_after_localization)"/>
+    <!-- Never freeze after initial localization: continue accepting PGO
+         loop-closure corrections while FUEL performs the exploration. -->
+    <param name="freeze_correction_after_localization" value="false"/>
   </node>
-  <node if="$(arg stop_after_localization)"
-        pkg="fuel_bridge" type="ltaom_localization_supervisor.py"
-        name="ltaom_localization_supervisor" output="screen" required="true"/>
 </launch>

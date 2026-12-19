@@ -104,6 +104,7 @@ private:
   std::string pcd_save_path_;
   std::size_t pcd_max_points_{2000000};
   double pcd_voxel_leaf_{0.25};
+  ros::Time pcd_compact_stamp_;
 
   normal_distribution<double> rand_noise_;
   default_random_engine eng_;
