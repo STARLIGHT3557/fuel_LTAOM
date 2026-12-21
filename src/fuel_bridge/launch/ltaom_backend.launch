@@ -9,6 +9,8 @@
   <arg name="cloud_topic" default="/fuel/cloud_world"/>
   <arg name="map_to_control_topic" default="/ltaom/map_to_odom"/>
   <arg name="node_start_delay" default="1.0"/>
+  <arg name="freeze_correction_after_localization"
+       default="$(eval arg('session') == 'load')"/>
   <!-- Kept for launch-file compatibility. LTAOM loop processing and corrections
        intentionally remain active after initial localization for in-flight
        front-end injections. FUEL remains the only exploration planner. -->
@@ -46,8 +48,10 @@
     <param name="body_odom_topic" value="$(arg body_odom_topic)"/>
     <param name="local_odom_topic" value="$(arg local_odom_topic)"/>
     <param name="transform_topic" value="$(arg map_to_control_topic)"/>
-    <!-- Never freeze after initial localization: continue accepting PGO
-         loop-closure corrections while FUEL performs the exploration. -->
-    <param name="freeze_correction_after_localization" value="false"/>
+    <!-- In load mode, freeze the successfully aligned map->odom transform to
+         prevent later PGO outputs from shifting a reused FUEL occupancy map.
+         Save/fresh modes keep collecting corrections and prior-map data. -->
+    <param name="freeze_correction_after_localization"
+           value="$(arg freeze_correction_after_localization)"/>
   </node>
 </launch>

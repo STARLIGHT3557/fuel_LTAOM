@@ -68,9 +68,8 @@
     <arg name="local_odom_topic" value="/iris_0/mavros/local_position/odom"/>
     <arg name="cloud_topic" value="/fuel/cloud_localization"/>
     <arg name="map_to_control_topic" value="/ltaom/map_to_odom"/>
-    <!-- Initial localization is a FUEL start gate, not a reason to stop
-         the LTAOM PCL/PGO frontend or freeze odometry corrections. -->
     <arg name="stop_after_localization" value="false"/>
+    <arg name="freeze_correction_after_localization" value="$(eval arg('ltaom_session') == 'load')"/>
   </include>
   <include file="$(find uav_controller)/launch/geometric_controller.launch">
     <arg name="params_file" value="$(arg controller_params)"/>

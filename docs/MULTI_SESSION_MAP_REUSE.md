@@ -124,13 +124,13 @@ bash simulation/build.sh
 ### 1. 启动仿真（save 会话）
 
 ```bash
-bash simulation/run.sh scene:=indoor4 session:=save
+bash simulation/run.sh session:=save
 ```
 
 首次飞行建议适当降低速度：
 
 ```bash
-bash simulation/run.sh scene:=indoor4 session:=save max_vel:=0.5 max_acc:=0.4
+bash simulation/run.sh session:=save max_vel:=0.5 max_acc:=0.4
 ```
 
 ### 2. 起飞并进入 OFFBOARD

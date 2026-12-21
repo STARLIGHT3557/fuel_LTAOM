@@ -83,3 +83,122 @@ LIO 外参与发布配置位于 `faster-lio/config/mid360.yaml`。
 - 复制目录无独立 Git 元数据，主仓库归属已确认。
 - 构建日志：build/faster_lio_import_build.log。
 - 仅进行编译与配置检查，未启动任何雷达、定位、EKF 或飞行节点。
+
+## 仿真环境接入限制
+
+Faster-LIO / FAST-LIO 是定位与去畸变算法，不要求必须使用真实雷达硬件，
+但仿真必须提供算法所需的雷达逐点时间、IMU、雷达外参和统一时钟。
+仅接入普通雷达 `PointCloud2` 和 MAVROS里程计不足以启动Livox兼容的定位链。
+
+### 当前 Gazebo 仿真实际提供的数据
+
+- 雷达话题：`/iris_0/mid360/points`
+- 雷达消息：`sensor_msgs/PointCloud2`
+- 雷达点格式：仅含 `x/y/z`
+- 雷达模型：10 Hz，并行光线瞬时扫描
+- 位姿来源：`/iris_0/mavros/local_position/odom`
+- IMU来源：`/iris_0/mavros/imu/data`
+
+当前仿真没有启动或发布：
+
+- Faster-LIO 的 `run_mapping_online`
+- Livox 自定义雷达驱动
+- `/laserMapping/cloud_registered_body`
+- `/laserMapping/cloud_registered`
+- `/laserMapping/odometry`
+- `/laserMapping/odometry_body`
+
+因此当前仿真中的 FUEL 不接收 Faster-LIO配准点云和 Faster-LIO里程计，
+而是直接使用 MAVROS位姿和 Gazebo MID360点云。
+
+### 缺少的关键数据
+
+Faster-LIO的 Livox MID360 路径要求 `lidar_type: 1` 和
+`livox_ros_driver/CustomMsg`。该消息需要：
+
+- `timebase`
+- `point_num`
+- 每个 `CustomPoint` 的 `offset_time`
+- 每个点的 `x/y/z`
+- `reflectivity`
+- `tag`
+- `line`
+
+Faster-LIO使用逐点 `offset_time`建立去畸变时间，
+使用 Livox `tag/line`筛选有效点。
+
+当前 Gazebo插件发布的是瞬时并行扫描，没有真实逐点扫描时间，
+因此缺少：
+
+- Livox逐点 `offset_time`
+- Livox逐点 `line`
+- Livox逐点 `tag`
+- 与 Livox消息格式一致的雷达驱动
+
+此外还需要：
+
+- 雷达与 MAVROS IMU的统一仿真时间和时间同步
+- MID360到IMU外参 `extrinsic_T/extrinsic_R`
+- IMU到机体外参 `imu_body_T/imu_body_R`
+- 足够有效点数和特征：墙面、地面或平面
+- 稳定的雷达和 IMU缓存，完成 Faster-LIO初始IMU初始化
+
+当前 Gazebo插件的瞬时并行光线与 Faster-LIO预期的逐点运动扫描不同，
+普通 `PointXYZ`点云无法提供去畸变所需的逐点时间。
+
+## 实际尝试结果
+
+曾尝试两种仿真接入方式：
+
+1. 发布 `livox_ros_driver/CustomMsg`
+   - Livox格式可以使 Faster-LIO识别雷达类型。
+   - 但仿真插件本身是瞬时并行光线，没有真实逐点扫描时间。
+   - 人为补出的 `offset_time/tag/line`不能代表真实 Livox扫描。
+   - 验证中仍出现 `No point, skip this scan!`。
+
+2. 将仿真点云改成 Velodyne兼容的 `PointCloud2`
+   - 格式使用 `lidar_type: 2`。
+   - 仍缺少正确的逐点时间序列、环序变化和 IMU同步。
+   - 验证中仍出现 `No point, skip this scan!`，
+     `/laserMapping/cloud_registered_body` 和
+     `/laserMapping/odometry`没有持续输出。
+
+上述接入没有保留为仿真默认启动项，也没有修改
+`/uav_exploration`实机仓库。
+
+## 仿真接入的必要实现
+
+要真正接入，需要在仿真端完成：
+
+1. 修改 Gazebo MID360插件，使它按 Livox兼容格式发布逐点扫描，
+   包含真实或合理模拟的 `offset_time/tag/line`。
+2. 发布同步的仿真 IMU：
+   `linear_acceleration`、`angular_velocity`和统一 ROS时间戳。
+3. 设置并验证雷达到IMU、IMU到机体外参。
+4. 启动 Faster-LIO：
+
+```bash
+roslaunch faster_lio mapping_mid360.launch
+```
+
+并确认以下话题持续输出：
+
+```text
+/laserMapping/cloud_registered_body
+/laserMapping/odometry
+/laserMapping/odometry_body
+```
+
+之后再把 FUEL切换为：
+
+```text
+cloud_topic:=/laserMapping/cloud_registered_body
+odom_topic:=/laserMapping/odometry
+```
+
+## FAST-LIO说明
+
+FAST-LIO 原理与Faster-LIO相同，需要雷达逐点时间、IMU、
+雷达/IMU外参和统一时钟。仿真中可以接入 FAST-LIO，
+但不能直接把当前瞬时 `PointXYZ`点云和 MAVROS里程计
+替代算法要求的雷达逐点扫描与IMU数据。

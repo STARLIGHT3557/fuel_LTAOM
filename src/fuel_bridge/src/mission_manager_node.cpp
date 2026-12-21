@@ -370,6 +370,9 @@ class MissionManager {
     state_ = uav_mission_msgs::MissionStatus::PREPARE_RETURN;
     publishCommand(uav_mission_msgs::MissionCommand::START);
     publishStatus(detail);
+    for (int i = 1; i <= 10; ++i) {
+      ROS_INFO("[返航开始提示 %d/10] 无人机已开始返航原点。", i);
+    }
     ROS_WARN("Return-home latched: reason=%u mission=%llu (%s)", reason,
              static_cast<unsigned long long>(context_.mission_id), detail.c_str());
   }
@@ -417,6 +420,9 @@ class MissionManager {
     state_ = uav_mission_msgs::MissionStatus::EXPLORING;
     publishCommand(uav_mission_msgs::MissionCommand::START);
     publishStatus("exploration started");
+    for (int i = 1; i <= 10; ++i) {
+      ROS_INFO("[探索授权提示 %d/10] FUEL探索任务已授权，可以开始探索。", i);
+    }
     response.success = true;
     response.message = "FUEL exploration task authorized.";
     return true;
@@ -660,6 +666,9 @@ class MissionManager {
       if (!fcu_.armed) {
         state_ = Mission::LANDED;
         publishStatus("MISSION_DONE: FCU disarmed after AUTO.LAND");
+        for (int i = 1; i <= 10; ++i) {
+          ROS_INFO("[返航原点提示 %d/10] 无人机已返航到原点并着陆完成。", i);
+        }
       } else if (fcu_.mode != "AUTO.LAND") {
         abortLanding("operator or FCU left AUTO.LAND");
       }
@@ -743,6 +752,9 @@ class MissionManager {
           last_land_request_ = ros::Time();
           landing_started_ = now;
           publishStatus("home reached; holding for landing handover");
+          for (int i = 1; i <= 10; ++i) {
+            ROS_INFO("[返航原点提示 %d/10] 无人机已稳定到达原点，正在等待自动着陆。", i);
+          }
         }
       } else {
         stable_since_ = ros::Time();

@@ -236,6 +236,9 @@ class LtaomOdomAdapter {
       initial_localization_complete_ = true;
       localized_ = true;
       ROS_INFO("LTAOM localization is aligned to the prior map");
+      for (int i = 1; i <= 10; ++i) {
+        ROS_INFO("[定位成功提示 %d/10] 历史地图定位成功，可以开始第二次探索。", i);
+      }
     }
   }
 

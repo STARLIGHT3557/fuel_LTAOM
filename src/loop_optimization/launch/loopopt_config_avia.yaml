@@ -1,4 +1,4 @@
-OverlapScoreThr: 0.1
+OverlapScoreThr: 0.3
 VoxelSizeForOverlapCalc: 0.5
 NumPrKeyPtFactor: 6
 PlaneInlinerRatioThr: 0.9

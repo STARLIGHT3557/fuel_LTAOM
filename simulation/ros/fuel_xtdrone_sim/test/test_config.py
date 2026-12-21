@@ -175,13 +175,19 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertEqual(ltaom_args['session'], '$(arg ltaom_session)')
         self.assertEqual(ltaom_args['cloud_topic'], '/fuel/cloud_localization')
         self.assertEqual(ltaom_args['stop_after_localization'], 'false')
+        self.assertEqual(ltaom_args['freeze_correction_after_localization'],
+                         "$(eval arg('ltaom_session') == 'load')")
         self.assertEqual(forwarded_args['require_localization'], '$(arg ltaom_localize)')
         self.assertEqual(forwarded_args['publish_localization_cloud'], '$(arg ltaom_enabled)')
 
         ltaom_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/ltaom_backend.launch').getroot()
         adapter = ltaom_launch.find("node[@name='ltaom_odom_adapter']")
         freeze = adapter.find("param[@name='freeze_correction_after_localization']")
-        self.assertEqual(freeze.get('value'), 'false')
+        self.assertEqual(freeze.get('value'),
+                         '$(arg freeze_correction_after_localization)')
+        ltaom_args = {arg.get('name'): arg.get('default') for arg in ltaom_launch.findall('arg')}
+        self.assertEqual(ltaom_args['freeze_correction_after_localization'],
+                         "$(eval arg('session') == 'load')")
         self.assertIsNone(ltaom_launch.find("node[@name='ltaom_localization_supervisor']"))
 
         fuel_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/fuel.launch').getroot()
@@ -200,8 +206,14 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertIsNotNone(fuel_launch.find(".//param[@name='multisession/map_save_topic']"))
         self.assertIsNotNone(fuel_launch.find(".//param[@name='session']"))
 
+    def test_ltaom_loop_overlap_threshold_is_conservative(self):
+        config = yaml.safe_load(
+            (WORKSPACE / 'src/loop_optimization/launch/loopopt_config_avia.yaml').read_text())
+        self.assertEqual(config['OverlapScoreThr'], 0.3)
+
     def test_offline_pcd_viewer_publishes_to_preconfigured_rviz_topic(self):
         launch = ET.parse(PACKAGE / 'launch/pcd_viewer.launch').getroot()
+        self.assertEqual(launch.find("param[@name='use_sim_time']").get('value'), 'false')
         publisher = launch.find("node[@name='saved_pcd_publisher']")
         self.assertEqual(publisher.get('pkg'), 'pcl_ros')
         self.assertEqual(publisher.get('type'), 'pcd_to_pointcloud')
