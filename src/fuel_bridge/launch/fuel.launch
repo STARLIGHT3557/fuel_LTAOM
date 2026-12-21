@@ -2,6 +2,9 @@
   <arg name="world_frame" default="world"/>
   <arg name="control_frame" default="$(arg world_frame)"/>
   <arg name="sensor_config" default="$(find fuel_bridge)/config/bridge.yaml"/>
+  <!-- 可选的 bridge 私有参数覆盖文件，在 sensor_config 之后加载；
+       仿真 LIO 模式用它把 cloud_frame/云外参切到 LIO IMU 系。 -->
+  <arg name="bridge_extra_config" default=""/>
   <arg name="mission_config" default="$(find fuel_bridge)/config/mission.yaml"/>
   <arg name="exploration_config" default="$(find fuel_bridge)/config/exploration.yaml"/>
   <!-- Camera view crop shared by the bridge map input and FUEL visibility. -->
@@ -115,6 +118,8 @@
       <rosparam command="load" file="$(find fuel_bridge)/config/bridge.yaml"/>
       <rosparam command="load" file="$(arg sensor_config)"/>
       <rosparam command="load" file="$(arg view_config)"/>
+      <rosparam if="$(eval arg('bridge_extra_config') != '')"
+                command="load" file="$(arg bridge_extra_config)"/>
       <param name="lidar_frame" value="$(arg lidar_frame)"/>
       <param name="box_min_x" value="$(arg box_min_x)"/>
       <param name="box_min_y" value="$(arg box_min_y)"/>

@@ -1,0 +1,11 @@
+# lio_enabled:=true 时在仿真 sensor.yaml 之后加载，覆盖 fuel_bridge 的输入云外参。
+#
+# /laserMapping/cloud_registered_body 已由 Faster-LIO 用 extrinsic_R/T 从雷达系
+# 变换到其 IMU 系（本仿真即 base_link）。因此 fuel_bridge 不应再施加 mid360 安装
+# 平移和俯仰旋转；物理雷达原点 lidar_x/y/z 与 lidar_rpy 仍来自 sensor.yaml，
+# 继续用于近距离滤除和 sensor_pose。
+cloud_frame: base_link
+cloud_translation: [0.0, 0.0, 0.0]
+cloud_rotation: [1.0, 0.0, 0.0,
+                 0.0, 1.0, 0.0,
+                 0.0, 0.0, 1.0]

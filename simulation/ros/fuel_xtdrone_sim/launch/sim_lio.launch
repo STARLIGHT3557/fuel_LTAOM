@@ -1,0 +1,41 @@
+<launch>
+  <!-- 仿真接入 Faster-LIO：Gazebo XYZ 云 -> Livox CustomMsg -> run_mapping_online。
+       不启动 livox_ros_driver2（那是真实 MID360 硬件驱动）。
+       依赖主工作空间 devel/fuel 中的 faster_lio 与 livox_ros_driver 消息包，
+       run.sh lio_enabled:=true 会自动 overlay；手动 roslaunch 前请先
+       source devel/fuel/setup.bash。 -->
+  <arg name="raw_cloud_topic" default="/iris_0/mid360/points"/>
+  <arg name="livox_topic" default="/sim/livox/lidar"/>
+  <arg name="imu_topic" default="/iris_0/mavros/imu/data"/>
+  <arg name="lio_config" default="$(find fuel_xtdrone_sim)/config/mid360_sim.yaml"/>
+  <arg name="use_sim_time" default="true"/>
+
+  <param name="use_sim_time" value="$(arg use_sim_time)"/>
+
+  <node pkg="fuel_xtdrone_sim" type="sim_livox_bridge.py"
+        name="sim_livox_bridge" output="screen">
+    <param name="input_topic" value="$(arg raw_cloud_topic)"/>
+    <param name="output_topic" value="$(arg livox_topic)"/>
+    <param name="scan_lines" value="4"/>
+    <param name="blind" value="0.4"/>
+    <!-- 瞬时并行扫描保持 0；仅当插件改为逐光线时间推进时才设置扫描周期。 -->
+    <param name="point_time_spread" value="0.0"/>
+  </node>
+
+  <!-- 参数加载到全局命名空间：run_mapping_online 使用全局 NodeHandle 读取
+       common/、preprocess/、mapping/、publish/ 等键。 -->
+  <rosparam command="load" file="$(arg lio_config)"/>
+  <!-- yaml 中的话题可被 launch 参数覆盖。 -->
+  <param name="common/lid_topic" value="$(arg livox_topic)"/>
+  <param name="common/imu_topic" value="$(arg imu_topic)"/>
+
+  <node pkg="faster_lio" type="run_mapping_online"
+        name="laserMapping" output="screen"/>
+
+  <!-- Faster-LIO 里程计无 twist，差分补机体速度后供 FUEL 使用。 -->
+  <node pkg="fuel_xtdrone_sim" type="lio_odom_relay.py"
+        name="lio_odom_relay" output="screen">
+    <param name="input_topic" value="/laserMapping/odometry"/>
+    <param name="output_topic" value="/sim/lio/odom"/>
+  </node>
+</launch>

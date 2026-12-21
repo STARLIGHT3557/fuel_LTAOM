@@ -18,6 +18,22 @@
   <arg name="control_frame" default="map"/>
   <arg name="ltaom_session" default="$(arg session)"/>
   <arg name="map_prior_dir" default="$(arg runtime_dir)/maps"/>
+  <!-- 仿真 Faster-LIO 直连模式（lio_enabled:=true）。与 LTAOM 后端互斥：
+       FUEL 直接使用 LIO 去畸变 body 云与补全速度后的 LIO 里程计。 -->
+  <arg name="lio_enabled" default="false"/>
+  <arg name="lio_imu_topic" default="/iris_0/mavros/imu/data"/>
+  <arg name="lio_cloud_topic" default="/laserMapping/cloud_registered_body"/>
+  <arg name="lio_odom_topic" default="/sim/lio/odom"/>
+  <arg name="lio_bridge_config"
+       default="$(find fuel_xtdrone_sim)/config/sim_lio_bridge.yaml"/>
+  <arg name="effective_cloud_topic"
+       value="$(eval arg('lio_cloud_topic') if arg('lio_enabled') == 'true' else arg('cloud_topic'))"/>
+  <arg name="effective_odom_topic"
+       value="$(eval arg('lio_odom_topic') if arg('lio_enabled') == 'true' else arg('odom_topic'))"/>
+  <arg name="effective_world_frame"
+       value="$(eval 'map' if arg('lio_enabled') == 'true' else arg('fuel_world_frame'))"/>
+  <arg name="effective_bridge_config"
+       value="$(eval arg('lio_bridge_config') if arg('lio_enabled') == 'true' else '')"/>
   <arg name="spawn_x" default="$(eval {'indoor2': -2.5, 'indoor3': -3.0, 'indoor4': 0.0}[arg('scene')])"/>
   <arg name="spawn_y" default="$(eval {'indoor2': 1.0, 'indoor3': -2.0, 'indoor4': -1.0}[arg('scene')])"/>
   <arg name="max_vel" default="2.0"/>
@@ -58,7 +74,9 @@
     </include>
   </group>
   <param name="iris_0/mavros/local_position/frame_id" value="$(arg world_frame)"/>
-  <include if="$(arg ltaom_enabled)" file="$(find fuel_bridge)/launch/ltaom_backend.launch">
+  <!-- lio_enabled 时不启动 LTAOM 后端，避免两套 map 帧/里程计同时驱动 FUEL。 -->
+  <include if="$(eval arg('ltaom_enabled') == 'true' and arg('lio_enabled') != 'true')"
+           file="$(find fuel_bridge)/launch/ltaom_backend.launch">
     <arg name="session" value="$(arg ltaom_session)"/>
     <arg name="map_prior_dir" value="$(arg map_prior_dir)"/>
     <arg name="world_frame" value="$(arg ltaom_world_frame)"/>
@@ -70,6 +88,11 @@
     <arg name="map_to_control_topic" value="/ltaom/map_to_odom"/>
     <arg name="stop_after_localization" value="false"/>
     <arg name="freeze_correction_after_localization" value="$(eval arg('ltaom_session') == 'load')"/>
+  </include>
+  <include if="$(eval arg('lio_enabled') == 'true')"
+           file="$(find fuel_xtdrone_sim)/launch/sim_lio.launch">
+    <arg name="raw_cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="imu_topic" value="$(arg lio_imu_topic)"/>
   </include>
   <include file="$(find uav_controller)/launch/geometric_controller.launch">
     <arg name="params_file" value="$(arg controller_params)"/>
@@ -86,13 +109,14 @@
     <arg name="mission_config" value="$(arg mission_config)"/>
     <arg name="exploration_config" value="$(arg exploration_config)"/>
     <arg name="view_config" value="$(arg view_config)"/>
-    <arg name="world_frame" value="$(arg fuel_world_frame)"/>
+    <arg name="bridge_extra_config" value="$(arg effective_bridge_config)"/>
+    <arg name="world_frame" value="$(arg effective_world_frame)"/>
     <arg name="control_frame" value="$(arg control_frame)"/>
-    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="odom_topic" value="$(arg effective_odom_topic)"/>
     <arg name="require_localization" value="$(arg ltaom_localize)"/>
     <arg name="publish_localization_cloud" value="$(arg ltaom_enabled)"/>
     <arg name="odom_twist_in_body" value="true"/>
-    <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="cloud_topic" value="$(arg effective_cloud_topic)"/>
     <arg name="battery_enabled" value="false"/>
     <arg name="lidar_frame" value="$(arg lidar_frame)"/>
     <arg name="battery_topic" value="/iris_0/mavros/battery"/>

@@ -14,6 +14,8 @@ install(TARGETS fuel_mid360_gazebo LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DEST
 catkin_install_python(PROGRAMS
   scripts/prepare_simulation.py
   scripts/publish_scene_markers.py
+  scripts/sim_livox_bridge.py
+  scripts/lio_odom_relay.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(PROGRAMS scripts/px4_sitl.sh DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(DIRECTORY launch config scan_mode DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})

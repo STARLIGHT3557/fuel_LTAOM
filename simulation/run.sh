@@ -3,7 +3,6 @@ set -eo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/scripts/common.sh"
 bash "$simulation_dir/check_env.sh" --runtime
 simulation_setup_ros
-source "$simulation_dir/devel/setup.bash"
 mkdir -p "$FUEL_SIM_RUNTIME"
 export ROS_HOME="$FUEL_SIM_RUNTIME/ros"
 export FUEL_TSP_DIR="$FUEL_SIM_RUNTIME/tsp"
@@ -22,6 +21,7 @@ simulation_gui=true
 simulation_rviz=true
 simulation_ltaom_enabled=""
 simulation_ltaom_localize=""
+simulation_lio_enabled=""
 simulation_ltaom_world_frame=ltaom_map
 simulation_fuel_world_frame=""
 simulation_odom_topic=""
@@ -37,6 +37,7 @@ for simulation_arg in "$@"; do
     rviz:=*) simulation_rviz="${simulation_arg#rviz:=}" ;;
     ltaom_enabled:=*) simulation_ltaom_enabled="${simulation_arg#ltaom_enabled:=}" ;;
     ltaom_localize:=*) simulation_ltaom_localize="${simulation_arg#ltaom_localize:=}" ;;
+    lio_enabled:=*) simulation_lio_enabled="${simulation_arg#lio_enabled:=}" ;;
     ltaom_world_frame:=*) simulation_ltaom_world_frame="${simulation_arg#ltaom_world_frame:=}" ;;
     fuel_world_frame:=*) simulation_fuel_world_frame="${simulation_arg#fuel_world_frame:=}" ;;
     odom_topic:=*) simulation_odom_topic="${simulation_arg#odom_topic:=}" ;;
@@ -64,6 +65,11 @@ if [[ "$simulation_ltaom_localize" == true &&
   echo "ltaom_localize=true requires ltaom_enabled=true and session:=load" >&2
   exit 2
 fi
+if [[ "$simulation_lio_enabled" == true ]]; then
+  # LIO 直连模式不经过 LTAOM 重定位后端；launch 内也会再次互斥。
+  simulation_ltaom_enabled=false
+  simulation_ltaom_localize=false
+fi
 if [[ -z "$simulation_fuel_world_frame" ]]; then
   if [[ "$simulation_ltaom_localize" == true ]]; then
     simulation_fuel_world_frame="$simulation_ltaom_world_frame"
@@ -78,6 +84,25 @@ if [[ -z "$simulation_odom_topic" ]]; then
     simulation_odom_topic=/iris_0/mavros/local_position/odom
   fi
 fi
+# 仿真工作空间提供 fuel_bridge/控制器/仿真插件；LIO 模式额外把主工作空间
+# devel/fuel 作为 underlay，提供 faster_lio 与 livox_ros_driver 消息包。
+if [[ "$simulation_lio_enabled" == true ]]; then
+  if [[ ! -f "$project_root/devel/fuel/setup.bash" ]]; then
+    echo "lio_enabled:=true 需要先在工程根目录执行 bash compile_fuel.sh（生成 faster_lio/livox_ros_driver）" >&2
+    exit 2
+  fi
+  # shellcheck disable=SC1091
+  source "$project_root/devel/fuel/setup.bash"
+fi
+# shellcheck disable=SC1091
+source "$simulation_dir/devel/setup.bash"
+if [[ "$simulation_lio_enabled" == true ]]; then
+  if ! rospack find faster_lio >/dev/null 2>&1 || \
+     ! rospack find livox_ros_driver >/dev/null 2>&1; then
+    echo "ROS_PACKAGE_PATH 中缺少 faster_lio/livox_ros_driver，请确认 compile_fuel.sh 成功后重试" >&2
+    exit 2
+  fi
+fi
 python3 "$simulation_package/scripts/prepare_simulation.py" \
   --px4-root "$PX4_ROOT" --worlds-dir "$simulation_dir/worlds" \
   --output-dir "$FUEL_SIM_RUNTIME" --sensor-config "$simulation_sensor_config" --scene "$simulation_scene"
@@ -86,6 +111,7 @@ simulation_lidar_frame=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(
 exec roslaunch fuel_xtdrone_sim simulation.launch runtime_dir:="$FUEL_SIM_RUNTIME" \
   scene:="$simulation_scene" cloud_topic:="$simulation_cloud_topic" lidar_frame:="$simulation_lidar_frame" \
   gui:="$simulation_gui" rviz:="$simulation_rviz" \
+  lio_enabled:="${simulation_lio_enabled:-false}" \
   ltaom_enabled:="$simulation_ltaom_enabled" ltaom_localize:="$simulation_ltaom_localize" \
   ltaom_world_frame:="$simulation_ltaom_world_frame" \
   fuel_world_frame:="$simulation_fuel_world_frame" odom_topic:="$simulation_odom_topic" \

@@ -202,3 +202,63 @@ FAST-LIO 原理与Faster-LIO相同，需要雷达逐点时间、IMU、
 雷达/IMU外参和统一时钟。仿真中可以接入 FAST-LIO，
 但不能直接把当前瞬时 `PointXYZ`点云和 MAVROS里程计
 替代算法要求的雷达逐点扫描与IMU数据。
+
+---
+
+## 仿真接入实现（已落地，lio_enabled）
+
+之前“伪造 CustomMsg 后仍报 `No point, skip this scan!`”不能只归因于“缺少真实扫描时间”。对照本仓库锁定的 Faster-LIO 源码，实际契约与处理如下：
+
+1. **消息类型是 v1 `livox_ros_driver/CustomMsg`**（`thirdparty/livox_ros_driver`），不是 `livox_ros_driver2/CustomMsg`。`lidar_type: 1` 的 AVIA 回调在 `src/pointcloud_preprocess.cc`。
+2. **点有效性有硬过滤**：`line < scan_line`（配置为 4）且 `(tag & 0x30) == 0x00 || (tag & 0x30) == 0x10`，并要求超过 blind、与前一点不同。`line/tag` 填错会让全部点被丢弃，IMU 初始化结束后仍持续 `No point`。桥接节点固定 `tag=0x00`、`line=index%4`。
+3. **IMU 初始化阶段的 `No point` 是正常日志**：`include/imu_processing.hpp` 中累计不足 20 个 IMU 样本时 `Process()` 直接返回、不填充去畸变云。启动约 1 秒内出现该警告不代表失败。
+4. **IMU 话题必须重映射**：默认 `/livox/imu`，仿真使用 `/iris_0/mavros/imu/data`（全局 `/use_sim_time=true`，PX4 SITL lockstep 与 Gazebo 同为仿真时钟）。无 IMU 时 `SyncPackages()` 一直阻塞，不会输出 odom/body 云。
+5. **瞬时扫描不伪造 100 ms 时间轴**：Gazebo 插件在同一物理状态投射全部光线，spread 逐点时间反而会补偿“未发生的运动”。桥接默认 `offset_time=0`（全局快门快照），`SyncPackages` 对零时长扫描按消息时间戳处理；慢速仿真飞行可用。将来若插件改为逐光线推进，再设置 `point_time_spread` 或使用 `mid360.csv` 时间列。
+6. **外参与帧**：仿真 IMU 是 PX4 机体 `base_link`（FLU），不是实飞 MID360 内置 IMU。`config/mid360_sim.yaml` 按 SDF 安装位姿填写 `extrinsic_T=[0.13,0,0.23]`、`extrinsic_R=Ry(+15°)`，`imu_body_*` 为单位变换，`tf_world_frame=map`、`tf_imu_frame=base_link`。
+7. **FUEL bridge 不二次施加雷达外参**：`cloud_registered_body` 已在 LIO IMU 系；`config/sim_lio_bridge.yaml` 在生成的 `sensor.yaml` 之后覆盖 `cloud_frame=base_link`、`cloud_translation=0`、`cloud_rotation=I`。物理雷达原点 `lidar_x/y/z`、`lidar_pitch` 仍来自 `sensor.yaml`，用于近距滤除与 `sensor_pose`。
+8. **里程计 twist**：`/laserMapping/odometry` 不含速度，`lio_odom_relay.py` 用相邻位姿差分输出机体系线速度（FUEL 以 `odom_twist_in_body=true` 消费），时间戳不变以命中 cloud/odom 同步。
+9. **工作空间 overlay**：`simulation/run.sh` 默认只 source `simulation/devel`；`faster_lio`、`livox_ros_driver` 由根目录 `compile_fuel.sh` 构建在 `devel/fuel`。`lio_enabled:=true` 时自动把主工作空间作为 underlay，并校验包存在。
+
+### 文件清单
+
+- `scripts/sim_livox_bridge.py`：`PointCloud2(xyz)` → `livox_ros_driver/CustomMsg`（合法 `timebase/point_num/tag/line/offset_time`，空帧不发送）。
+- `scripts/lio_odom_relay.py`：LIO 里程计补机体线速度。
+- `config/mid360_sim.yaml`、`config/sim_lio_bridge.yaml`。
+- `launch/sim_lio.launch`：桥接 + `run_mapping_online` + twist 中继（不启动实飞 Livox 驱动）。
+- `launch/simulation.launch`：新增默认关闭的 `lio_enabled`，切换 FUEL cloud/odom/世界帧，并与 LTAOM 后端互斥。
+- `run.sh`：解析 `lio_enabled:=true`、overlay `devel/fuel`、透传参数。
+- `src/fuel_bridge/launch/fuel.launch`：新增可选 `bridge_extra_config`（最后加载）。
+- `test/test_sim_lio_bridge.py`：消息契约与速度差分纯函数测试（10 项）。
+
+### 编译运行
+
+```bash
+cd <工程根目录>
+bash compile_fuel.sh                 # faster_lio / livox_ros_driver / fuel_bridge
+bash simulation/build.sh            # 安装新增 Python 脚本
+bash simulation/run.sh session:=fresh lio_enabled:=true
+```
+
+LIO 直连与默认 LTAOM 会话（`session:=save/load`）互斥，run.sh 会自动关闭 LTAOM；需要重定位/先验地图时仍走原 `ltaom_enabled` 链路，不要同时开启。
+
+### 验证
+
+```bash
+source devel/fuel/setup.bash && source simulation/devel/setup.bash
+rostopic hz /sim/livox/lidar                                  # 约 10 Hz
+rostopic echo /laserMapping/cloud_registered_body/header.frame_id   # base_link
+rostopic hz /laserMapping/odometry
+rostopic echo /sim/lio/odom/twist/twist/linear
+```
+
+若 IMU 初始化后仍持续 `No point`，依次检查：`/iris_0/mavros/imu/data` 频率与时间戳、`/sim/livox/lidar` 的 `point_num`、`line<4`、`tag` 为 `0x00/0x10`、`common/imu_topic` 是否被覆盖。
+
+### FAST-LIO
+
+同一桥接话题可直接复用：lidar 指向 `/sim/livox/lidar`、IMU 指向 `/iris_0/mavros/imu/data`，外参同上、启用 `use_sim_time`。FAST-LIO 包未包含在本仓库，需在实机工作空间单独编译。
+
+### 已知边界
+
+- LIO 世界帧仅做重力对齐、yaw 取初始朝向；出生 yaw 为 0 时近似 PX4 ENU `map`。需要与 MAVROS 全局轨迹严格对齐时使用 `ltaom_odom_adapter`/LTAOM 校准链路。
+- 瞬时点云使用零逐点时间，剧烈机动下不等同真实非重复扫描；建议先悬停、低速平移验证。
+- 未在 Ubuntu + Gazebo 实机执行编译与飞行；Windows 侧仅通过 Python 单测与 launch XML/YAML 静态检查，实机结果以 `compile_fuel.sh`、`simulation/build.sh` 和上述话题验证为准。

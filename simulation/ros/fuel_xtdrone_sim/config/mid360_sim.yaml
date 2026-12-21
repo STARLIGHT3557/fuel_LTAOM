@@ -1,0 +1,62 @@
+# Gazebo 仿真专用 Faster-LIO 配置。
+# 与实飞 mid360.yaml 的差异：
+#   1. 雷达输入是 sim_livox_bridge 转换出的 livox_ros_driver/CustomMsg；
+#   2. IMU 使用 PX4 SITL + MAVROS 的 /iris_0/mavros/imu/data（与 Gazebo 同为仿真时钟），
+#      仿真中不存在 MID360 内置 IMU；
+#   3. 雷达到 IMU 外参按 prepare_simulation.py 生成的 SDF 安装位姿填写：
+#      mid360_link 相对 base_link 平移 [0.13, 0, 0.23]，绕 Y 轴 +15°（机头下俯），
+#      仿真 IMU 坐标系即机体 base_link（FLU：X 前、Y 左、Z 上）；
+#   4. 输出世界帧设为 FUEL 使用的 map，点云/里程计时间戳保持雷达帧结束时刻。
+# 初始 yaw 未与 PX4 ENU 全局对齐，仅适用于出生航向为 0 的仿真验证；
+# 需要与 MAVROS 全局坐标严格对齐时走 ltaom_odom_adapter 校准链路。
+common:
+    lid_topic: "/sim/livox/lidar"
+    imu_topic: "/iris_0/mavros/imu/data"
+    time_sync_en: false
+preprocess:
+    lidar_type: 1          # AVIA/Livox CustomMsg 路径
+    scan_line: 4           # 必须 > 桥接节点填写的 line（0..3）
+    blind: 0.4
+    time_scale: 1e-9       # AviaHandler 内部固定按 ns->ms，此值仅参数兼容
+mapping:
+    acc_cov: 0.1
+    gyr_cov: 0.1
+    b_acc_cov: 0.0001
+    b_gyr_cov: 0.0001
+    fov_degree: 360
+    det_range: 100.0
+    extrinsic_est_en: false
+    # p_I = R_IL p_L + t_IL，I = 仿真机体/base_link。
+    extrinsic_T: [0.13, 0.0, 0.23]
+    # Ry(+15°)，与 prepare_simulation.py 的 rpy=[0,15,0] 旋转矩阵一致。
+    extrinsic_R: [0.9659258262890683, 0.0, 0.25881904510252074,
+                  0.0, 1.0, 0.0,
+                 -0.25881904510252074, 0.0, 0.9659258262890683]
+    # 仿真 IMU 就是机体系，IMU->body 为单位变换。
+    imu_body_T: [0.0, 0.0, 0.0]
+    imu_body_R: [1.0, 0.0, 0.0,
+                 0.0, 1.0, 0.0,
+                 0.0, 0.0, 1.0]
+publish:
+    path_publish_en: true
+    scan_publish_en: true
+    dense_publish_en: false
+    scan_bodyframe_pub_en: true   # 发布 /laserMapping/cloud_registered_body
+    tf_world_frame: "map"
+    tf_imu_frame: "base_link"
+    # 与 tf_imu_frame 区分，避免两个 broadcaster 向同一 child 重复发 TF；
+    # FUEL 只使用 cloud_registered_body 和 odometry，不使用该 body TF。
+    tf_body_frame: "base_link_lio"
+pcd_save:
+    pcd_save_en: false
+    interval: -1
+feature_extract_enable: false
+point_filter_num: 3
+max_iteration: 3
+filter_size_surf: 0.5
+filter_size_map: 0.5
+cube_side_length: 1000
+ivox_grid_resolution: 0.5
+ivox_nearby_type: 18
+esti_plane_threshold: 0.1
+runtime_pos_log_enable: false
