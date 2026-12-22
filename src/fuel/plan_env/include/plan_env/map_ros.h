@@ -105,6 +105,11 @@ private:
   std::size_t pcd_max_points_{2000000};
   double pcd_voxel_leaf_{0.25};
   ros::Time pcd_compact_stamp_;
+  // Skip clouds whose endpoints and rays only touch already-known space, so
+  // repeated mapping of known regions cannot create ghost occupancy.
+  bool skip_known_cloud_{false};
+  int skip_known_cloud_stride_{1};
+  bool skip_known_cloud_noticed_{false};
 
   normal_distribution<double> rand_noise_;
   default_random_engine eng_;

@@ -96,6 +96,10 @@ Dr. Fu Zhang < fuzhang@hku.hk >.
 #define marg
 #endif
 int multisession_mode = 0; //disabled by default
+bool prior_aligned_start = false; // load 模式假定当前里程计原点与历史地图原点一致
+float prior_lc_max_translation = 1.0f;
+float prior_lc_max_rotation = 0.34906585f; // 20 deg
+float prior_lc_min_z = -1.0e9f; // 低于该高度不接受历史回环（仅同原点仿真重定位使用）
 float overlap_score_thr = 0.5;
 //float first_overlap_score_thr = 0.8;
 bool dosave_pcd = false;
@@ -192,6 +196,16 @@ bool loadConfig(ros::NodeHandle &nh)
     nh.param<bool>("PubCorrectedMap",dopub_corrmap,false);
     nh.param<string>("SaveDir",save_directory,"");
     nh.param<int>("multisession_mode",multisession_mode, 0);
+    nh.param<bool>("PriorAlignedStart", prior_aligned_start, false);
+    nh.param<float>("PriorLcMaxTranslation", prior_lc_max_translation, 1.0f);
+    nh.param<float>("PriorLcMaxRotation", prior_lc_max_rotation, 0.34906585f);
+    nh.param<float>("PriorLcMinZ", prior_lc_min_z, -1.0e9f);
+    if (prior_lc_max_translation <= 0.0f || prior_lc_max_rotation <= 0.0f) {
+        ROS_ERROR("PriorLoC max translation/rotation must be positive");
+        return false;
+    }
+    ROS_INFO("LTAOM prior alignment: aligned_start=%d max_translation=%.3f max_rotation=%.3f min_z=%.3f",
+             prior_aligned_start, prior_lc_max_translation, prior_lc_max_rotation, prior_lc_min_z);
 
     std::vector<double> cov1, cov2, cov3;
     nh.param<vector<double>>("AdjKPFCov", cov1, vector<double>());
@@ -1128,7 +1142,12 @@ bool addOdomFactor()
     {
         gtsam::Pose3 pose_origin = Pose6DToGTSPose(keyframes_[0].KeyPose);
 if (multisession_mode == 1)
+{
         addInitialPoseValues(0, pose_origin);
+        // 同原点重定位：把首帧固定在当前里程计坐标，防止错误的历史回环把整段轨迹拉偏。
+        if (prior_aligned_start)
+            addPriorPoses(0, pose_origin);
+}
 else
         addPriorPoses(0, pose_origin);
 
@@ -1310,6 +1329,28 @@ else
                 gtsam::Pose3 bh_pose_oh = oh_pose_bh.inverse();
                 gtsam::Pose3 bh_pose_bc = bh_pose_oh*oh_pose_oc*oc_pose_bc;
                 gtsam::Pose3 pose_odom = oh_pose_bh.between(oc_pose_bc);
+if (multisession_mode == 1 && prev_node_idx < 0 && prior_aligned_start)
+{
+                // 当前里程计原点与历史地图原点一致时，历史回环给出的位姿必须与当前
+                // 里程计位姿基本一致；否则视为错误回环，避免把无人机拉到错误位置。
+                const gtsam::Pose3 prior_keyposeopt =
+                    Pose6DToGTSPose(keyframes_prior_[-prev_node_idx-1].KeyPoseOpt);
+                const gtsam::Pose3 pose_online = prior_keyposeopt * bh_pose_bc;
+                const gtsam::Pose3 pose_error = pose_online.between(oc_pose_bc);
+                const double trans_error = pose_error.translation().norm();
+                const double rot_error = Eigen::AngleAxisd(pose_error.rotation().matrix()).angle();
+                const double raw_z = keyframes_[curr_node_idx].KeyPose.z;
+                if (raw_z < prior_lc_min_z ||
+                    trans_error > prior_lc_max_translation || rot_error > prior_lc_max_rotation)
+                {
+                    opt_debug_file << "[PriorGate]: reject prior LC " << prev_node_idx << " "
+                                   << curr_node_idx << " t=" << trans_error
+                                   << " r=" << rot_error << " z=" << raw_z << std::endl;
+                    removeLC(curr_node_idx, prev_node_idx);
+                    loopclosure_buf_.pop_front();
+                    continue;
+                }
+}
                 Eigen::Matrix4f guess = GTSPoseToEigenM4f(bh_pose_bc);
                 float overlap_score;
 if (multisession_mode == 1)

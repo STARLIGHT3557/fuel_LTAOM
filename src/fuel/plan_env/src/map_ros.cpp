@@ -72,6 +72,9 @@ void MapROS::init() {
   node_.param("map_ros/visualization_truncate_low", visualization_truncate_low_, -0.1);
   node_.param("map_ros/show_occ_time", show_occ_time_, false);
   node_.param("map_ros/show_esdf_time", show_esdf_time_, false);
+  node_.param("map_ros/skip_known_cloud", skip_known_cloud_, false);
+  node_.param("map_ros/skip_known_cloud_stride", skip_known_cloud_stride_, 1);
+  if (skip_known_cloud_stride_ < 1) skip_known_cloud_stride_ = 1;
   node_.param("map_ros/show_all_map", show_all_map_, false);
   node_.param("map_ros/frame_id", frame_id_, string("world"));
 
@@ -232,6 +235,12 @@ void MapROS::cloudPoseCallback(const sensor_msgs::PointCloud2ConstPtr& msg,
   pcl::PointCloud<pcl::PointXYZ> cloud;
   pcl::fromROSMsg(*msg, cloud);
   int num = cloud.points.size();
+
+  if (skip_known_cloud_ && num > 0 &&
+      !map_->frameHasUnknown(cloud, num, camera_pos_, skip_known_cloud_stride_)) {
+    ROS_INFO_THROTTLE(10.0, "MapROS: skipped cloud in already-known region");
+    return;
+  }
 
   if (!pcd_save_path_.empty()) appendToAccumulatedCloud(cloud);
   map_->inputPointCloud(cloud, num, camera_pos_);

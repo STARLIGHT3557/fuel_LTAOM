@@ -111,6 +111,29 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertFalse(config['view_crop']['enabled'])
         self.assertEqual(config['view_crop']['horizontal_fov_deg'], 360.0)
 
+    def test_dense_pcd_accumulator_owns_merged_map_and_uses_raw_cloud(self):
+        launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
+        args = {arg.get('name'): arg.get('default') for arg in launch.findall('arg')}
+        self.assertEqual(args['dense_pcd_enabled'], 'true')
+        self.assertEqual(args['clear_miss_threshold'], '5')
+        self.assertEqual(args['skip_known_cloud'], 'true')
+        self.assertEqual(args['skip_known_cloud_stride'], '1')
+        node = launch.find("node[@name='dense_pcd_accumulator']")
+        self.assertIsNotNone(node)
+        self.assertEqual(node.get('type'), 'dense_pcd_accumulator.py')
+        self.assertEqual(node.find("param[@name='cloud_topic']").get('value'),
+                         '$(arg cloud_topic)')
+        self.assertEqual(node.find("param[@name='odom_topic']").get('value'),
+                         '$(arg effective_odom_topic)')
+        self.assertEqual(node.find("param[@name='pcd_path']").get('value'),
+                         '$(arg map_prior_dir)/map_prior/merged_map.pcd')
+        fuel_include = launch.find(
+            "include[@file=\"$(find fuel_bridge)/launch/fuel.launch\"]")
+        forwarded_args = {arg.get('name'): arg.get('value')
+                          for arg in fuel_include.findall('arg')}
+        self.assertIn("dense_pcd_enabled", forwarded_args['pcd_save_path'])
+        self.assertIn("dense_pcd_enabled", forwarded_args['pcd_load_path'])
+
     def test_simulation_uses_voxel_aligned_obstacle_inflation_override(self):
         launch = ET.parse(PACKAGE / 'launch/simulation.launch').getroot()
         exploration_arg = launch.find("arg[@name='exploration_config']")
@@ -175,8 +198,19 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertEqual(ltaom_args['session'], '$(arg ltaom_session)')
         self.assertEqual(ltaom_args['cloud_topic'], '/fuel/cloud_localization')
         self.assertEqual(ltaom_args['stop_after_localization'], 'false')
-        self.assertEqual(ltaom_args['freeze_correction_after_localization'],
-                         "$(eval arg('ltaom_session') == 'load')")
+        self.assertEqual(ltaom_args['freeze_correction_after_localization'], 'false')
+        self.assertIn('/laserMapping/odometry', ltaom_args['raw_odom_topic'])
+        self.assertIn('/laserMapping/odometry_body', ltaom_args['body_odom_topic'])
+        self.assertEqual(ltaom_args['prior_aligned_start'], '$(arg ltaom_localize)')
+        self.assertEqual(ltaom_args['output_from_lio'], '$(arg lio_enabled)')
+        self.assertEqual(forwarded_args['clear_miss_threshold'],
+                         '$(arg clear_miss_threshold)')
+        self.assertEqual(forwarded_args['skip_known_cloud'],
+                         '$(arg skip_known_cloud)')
+        self.assertEqual(forwarded_args['skip_known_cloud_stride'],
+                         '$(arg skip_known_cloud_stride)')
+        self.assertIn("0.75 if arg('ltaom_localize')", ltaom_args['prior_lc_max_translation'])
+        self.assertIn("0.5 if arg('ltaom_localize')", ltaom_args['prior_lc_min_z'])
         self.assertEqual(forwarded_args['require_localization'], '$(arg ltaom_localize)')
         self.assertEqual(forwarded_args['publish_localization_cloud'], '$(arg ltaom_enabled)')
 
@@ -185,9 +219,29 @@ class SimulationConfigTest(unittest.TestCase):
         freeze = adapter.find("param[@name='freeze_correction_after_localization']")
         self.assertEqual(freeze.get('value'),
                          '$(arg freeze_correction_after_localization)')
+        self.assertIsNotNone(
+            adapter.find("param[@name='max_inflight_translation']"))
+        self.assertIsNotNone(
+            adapter.find("param[@name='max_inflight_rotation']"))
         ltaom_args = {arg.get('name'): arg.get('default') for arg in ltaom_launch.findall('arg')}
-        self.assertEqual(ltaom_args['freeze_correction_after_localization'],
-                         "$(eval arg('session') == 'load')")
+        self.assertEqual(ltaom_args['freeze_correction_after_localization'], 'false')
+        self.assertEqual(ltaom_args['max_inflight_translation'], '0.2')
+        self.assertEqual(ltaom_args['max_inflight_rotation'], '0.0872664626')
+        self.assertEqual(ltaom_args['prior_aligned_start'], 'false')
+        self.assertEqual(ltaom_args['prior_lc_max_translation'], '1.0')
+        self.assertEqual(ltaom_args['prior_lc_max_rotation'], '0.34906585')
+        self.assertEqual(ltaom_args['prior_lc_min_z'], '-1.0e9')
+        self.assertEqual(ltaom_args['output_from_lio'], 'false')
+        self.assertEqual(
+            adapter.find("param[@name='output_from_lio']").get('value'),
+            '$(arg output_from_lio)')
+        self.assertEqual(
+            adapter.find("param[@name='assume_aligned_start']").get('value'),
+            '$(arg prior_aligned_start)')
+        self.assertIsNotNone(ltaom_launch.find("param[@name='PriorAlignedStart']"))
+        self.assertIsNotNone(ltaom_launch.find("param[@name='PriorLcMaxTranslation']"))
+        self.assertIsNotNone(ltaom_launch.find("param[@name='PriorLcMaxRotation']"))
+        self.assertIsNotNone(ltaom_launch.find("param[@name='PriorLcMinZ']"))
         self.assertIsNone(ltaom_launch.find("node[@name='ltaom_localization_supervisor']"))
 
         fuel_launch = ET.parse(WORKSPACE / 'src/fuel_bridge/launch/fuel.launch').getroot()
@@ -203,6 +257,15 @@ class SimulationConfigTest(unittest.TestCase):
         self.assertIn("'load': arg('map_prior_dir') + '/map_prior/merged_map.pcd'",
                       fuel_args['pcd_load_path'])
         self.assertIsNotNone(fuel_launch.find(".//param[@name='exploration_node/map_ros/pcd_save_path']"))
+        self.assertEqual(fuel_args['clear_miss_threshold'], '1')
+        self.assertEqual(fuel_args['skip_known_cloud'], 'false')
+        self.assertEqual(fuel_args['skip_known_cloud_stride'], '1')
+        self.assertIsNotNone(fuel_launch.find(
+            ".//param[@name='exploration_node/sdf_map/clear_miss_threshold']"))
+        self.assertIsNotNone(fuel_launch.find(
+            ".//param[@name='exploration_node/map_ros/skip_known_cloud']"))
+        self.assertIsNotNone(fuel_launch.find(
+            ".//param[@name='exploration_node/map_ros/skip_known_cloud_stride']"))
         self.assertIsNotNone(fuel_launch.find(".//param[@name='multisession/map_save_topic']"))
         self.assertIsNotNone(fuel_launch.find(".//param[@name='session']"))
 

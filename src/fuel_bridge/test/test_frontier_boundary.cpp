@@ -106,6 +106,91 @@ TEST_F(FrontierBoundaryTest, MaxRangeRayClearsSpaceWithoutCreatingObstacle) {
   EXPECT_EQ(SDFMap::UNKNOWN, map->getOccupancy(Eigen::Vector3d(1.5, 0.1, 2.1)));
 }
 
+TEST_F(FrontierBoundaryTest, OccupiedVoxelNeedsRepeatedFreeRaysToClear) {
+  const Eigen::Vector3d wall(0.9, 0.1, 1.5);
+  pcl::PointCloud<pcl::PointXYZ> hit;
+  hit.push_back(pcl::PointXYZ(0.9f, 0.1f, 1.5f));
+  pcl::PointCloud<pcl::PointXYZ> beyond;
+  beyond.push_back(pcl::PointXYZ(0.1f, 0.1f, 1.5f));
+
+  nh_.setParam("sdf_map/p_hit", 0.65);
+  nh_.setParam("sdf_map/p_miss", 0.35);
+  nh_.setParam("sdf_map/p_occ", 0.80);
+  nh_.setParam("sdf_map/p_max", 0.90);
+  nh_.setParam("sdf_map/clear_miss_threshold", 3);
+  auto map = std::make_shared<SDFMap>();
+  map->initMap(nh_);
+  map->inputPointCloud(hit, 1, Eigen::Vector3d(0.1, 0.1, 1.5));
+  ASSERT_EQ(SDFMap::OCCUPIED, map->getOccupancy(wall));
+  // Individual free rays from the opposite side must not carve the wall.
+  for (int i = 0; i < 2; ++i) {
+    map->inputPointCloud(beyond, 1, Eigen::Vector3d(1.7, 0.1, 1.5));
+    EXPECT_EQ(SDFMap::OCCUPIED, map->getOccupancy(wall));
+  }
+  // The third consecutive free ray opens the gate and applies one original
+  // log-odds decrement; with p_hit=0.65/p_miss=0.35 one more miss is needed
+  // to fall below the occupancy threshold.
+  map->inputPointCloud(beyond, 1, Eigen::Vector3d(1.7, 0.1, 1.5));
+  EXPECT_EQ(SDFMap::OCCUPIED, map->getOccupancy(wall));
+  map->inputPointCloud(beyond, 1, Eigen::Vector3d(1.7, 0.1, 1.5));
+  EXPECT_EQ(SDFMap::FREE, map->getOccupancy(wall));
+  nh_.setParam("sdf_map/clear_miss_threshold", 1);
+  nh_.setParam("sdf_map/p_hit", 0.70);
+  nh_.setParam("sdf_map/p_miss", 0.35);
+  nh_.setParam("sdf_map/p_occ", 0.80);
+  nh_.setParam("sdf_map/p_max", 0.97);
+}
+
+TEST_F(FrontierBoundaryTest, HitResetsFreeRayStreakOnOccupiedVoxel) {
+  const Eigen::Vector3d wall(0.9, 0.1, 1.5);
+  pcl::PointCloud<pcl::PointXYZ> hit;
+  hit.push_back(pcl::PointXYZ(0.9f, 0.1f, 1.5f));
+  pcl::PointCloud<pcl::PointXYZ> beyond;
+  beyond.push_back(pcl::PointXYZ(0.1f, 0.1f, 1.5f));
+
+  nh_.setParam("sdf_map/p_hit", 0.65);
+  nh_.setParam("sdf_map/p_miss", 0.35);
+  nh_.setParam("sdf_map/p_occ", 0.80);
+  nh_.setParam("sdf_map/p_max", 0.90);
+  nh_.setParam("sdf_map/clear_miss_threshold", 2);
+  auto map = std::make_shared<SDFMap>();
+  map->initMap(nh_);
+  map->inputPointCloud(hit, 1, Eigen::Vector3d(0.1, 0.1, 1.5));
+  ASSERT_EQ(SDFMap::OCCUPIED, map->getOccupancy(wall));
+  map->inputPointCloud(beyond, 1, Eigen::Vector3d(1.7, 0.1, 1.5));
+  map->inputPointCloud(hit, 1, Eigen::Vector3d(0.1, 0.1, 1.5));
+  map->inputPointCloud(beyond, 1, Eigen::Vector3d(1.7, 0.1, 1.5));
+  EXPECT_EQ(SDFMap::OCCUPIED, map->getOccupancy(wall));
+  nh_.setParam("sdf_map/clear_miss_threshold", 1);
+  nh_.setParam("sdf_map/p_hit", 0.70);
+  nh_.setParam("sdf_map/p_miss", 0.35);
+  nh_.setParam("sdf_map/p_occ", 0.80);
+  nh_.setParam("sdf_map/p_max", 0.97);
+}
+
+TEST_F(FrontierBoundaryTest, FrameUnknownGateSkipsOnlyKnownRegion) {
+  const Eigen::Vector3d sensor(0.1, 0.1, 1.5);
+  const Eigen::Vector3d wall(0.9, 0.1, 1.5);
+  pcl::PointCloud<pcl::PointXYZ> hit;
+  hit.push_back(pcl::PointXYZ(0.9f, 0.1f, 1.5f));
+  pcl::PointCloud<pcl::PointXYZ> unseen;
+  unseen.push_back(pcl::PointXYZ(0.9f, 0.9f, 1.5f));
+
+  EXPECT_TRUE(map_->frameHasUnknown(hit, 1, sensor));
+  EXPECT_TRUE(map_->frameHasUnknown(unseen, 1, sensor));
+
+  map_->inputPointCloud(hit, 1, sensor);
+  EXPECT_FALSE(map_->frameHasUnknown(hit, 1, sensor));
+  EXPECT_TRUE(map_->frameHasUnknown(unseen, 1, sensor));
+
+  // A known endpoint whose ray passes through unknown space must still map.
+  auto partial = std::make_shared<SDFMap>();
+  partial->initMap(nh_);
+  partial->inputPointCloud(hit, 1, Eigen::Vector3d(0.7, 0.1, 1.5));
+  EXPECT_FALSE(partial->frameHasUnknown(hit, 1, Eigen::Vector3d(0.7, 0.1, 1.5)));
+  EXPECT_TRUE(partial->frameHasUnknown(hit, 1, Eigen::Vector3d(-1.5, 0.1, 1.5)));
+}
+
 TEST_F(FrontierBoundaryTest, VisibilityUsesMountedSensorInsteadOfBodyCenter) {
   nh_.setParam("perception_utils/lidar_x", 0.1471448904);
   nh_.setParam("perception_utils/lidar_z", 0.2769686356);

@@ -37,9 +37,11 @@ bash simulation/run.sh scene:=indoor4 session:=save
   `ltaom_enabled:=false` 可关闭整个后端。
   `ltaom_session` 默认跟随 FUEL 的 `session`。
 - **占据地图**：FUEL 的 SDF 占据图，文件为 `map_prior/occ_map.bin`。
-- **点云地图**：世界坐标系下 `/fuel/cloud_world` 的累积点云，文件为
-  `map_prior/merged_map.pcd`。`load` 时先加载旧点云，本次运行继续向其中追加，
-  结束时整体写回，即「自动融合 PCD 地图」。
+- **点云地图**：`map_prior/merged_map.pcd` 由 `dense_pcd_accumulator` 生成，直接使用
+  Gazebo 原始 `/iris_0/mid360/points` 和当前对齐里程计累积世界坐标点云；它绕过
+  Faster-LIO 的 `point_filter_num: 3` 抽稀和 `map_ros` 的 0.25 m 体素压缩，只接管
+  `merged_map.pcd`，不影响 FUEL 占据图、LTAOM 先验或其它点云。`load` 时先加载旧点云，
+  本次运行继续向其中追加，结束时整体写回，即「自动融合 PCD 地图」。
 - **仿真视场**：MID360 仿真保留完整 360° 水平点云输入，与 FUEL 的 360° 雷达模型一致；
   实飞使用独立的 90° 机头视场裁剪配置，不受仿真配置影响。
 - **仿真障碍膨胀**：仿真单独设为 0.2 m。地图分辨率同为 0.2 m，FUEL 将膨胀半径向上
@@ -51,6 +53,15 @@ bash simulation/run.sh scene:=indoor4 session:=save
   初始重定位使用桥接发布的 `/fuel/cloud_localization` 全视场点云；这条流不受 FUEL
   地图更新门控影响。`/fuel/cloud_world` 仍会等 `/ltaom/localized=true` 后才发布，避免未对齐
   点云污染已加载的 FUEL 地图。
+- **同源里程计**：LIO 仿真模式下 `ltaom_odom_adapter` 输出修正后的 Faster-LIO 位姿而不是
+  MAVROS 位姿，使第二次建图与首次 LIO 地图处于同一坐标系，避免旧栅格在飞经时被抹掉或
+  整体偏移。
+- **占据体素清除门限**：仿真默认 `sdf_map/clear_miss_threshold=5`。已占据体素必须被连续
+  5 帧自由射线穿过，才按原始 log-odds 规则被清除；中间有命中则重置计数。这样单条射线
+  不会在墙体上擦出假缺口，而位姿修正后错位的旧占据/重影也能在连续 free 观测下被纠正。
+- **已知区域跳过建图**：仿真默认 `map_ros/skip_known_cloud=true`。每帧点云先检查落点和
+  传感器到点的射线是否经过 UNKNOWN 体素；全为已知时跳过 SDFMap 融合，进入未知区域再
+  恢复建图，从而避免已知区域因位姿漂移产生重复栅格。关闭时传 `skip_known_cloud:=false`。
 - **定位后的实时矫正**：第二次 `load` 定位成功、最终 map transform 发布后，只解除探索门控，
   不关闭 `/ltaom_loop_detection` 和 `/ltaom_loop_optimization`；
   `/ltaom_odom_adapter` 继续接收新的 PGO 回环修正并发布对齐里程计，以抑制飞行漂移。

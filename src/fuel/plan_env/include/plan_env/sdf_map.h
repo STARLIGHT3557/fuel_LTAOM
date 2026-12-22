@@ -35,6 +35,11 @@ public:
   void initMap(ros::NodeHandle& nh);
   void inputPointCloud(const pcl::PointCloud<pcl::PointXYZ>& points, const int& point_num,
                        const Eigen::Vector3d& camera_pos);
+  // True when the frame touches unknown space (endpoint or traversed ray voxel),
+  // i.e. fusing it would add new occupancy information. Used to skip repeated
+  // mapping of already-known regions.
+  bool frameHasUnknown(const pcl::PointCloud<pcl::PointXYZ>& points, const int& point_num,
+                       const Eigen::Vector3d& camera_pos, int point_stride = 1);
 
   void posToIndex(const Eigen::Vector3d& pos, Eigen::Vector3i& id);
   void indexToPos(const Eigen::Vector3i& id, Eigen::Vector3d& pos);
@@ -103,6 +108,9 @@ struct MapParam {
   double prob_hit_log_, prob_miss_log_, clamp_min_log_, clamp_max_log_, min_occupancy_log_;  // logit
   double max_ray_length_;
   double local_bound_inflate_;
+  // Number of consecutive free-space rays required before an occupied voxel may
+  // be eroded. 1 restores the original single-miss log-odds behaviour.
+  int clear_miss_threshold_;
   int local_map_margin_;
   double unknown_flag_;
 };
@@ -111,6 +119,8 @@ struct MapData {
   // main map data, occupancy of each voxel and Euclidean distance
   std::vector<double> occupancy_buffer_;
   std::vector<char> occupancy_buffer_inflate_;
+  // Consecutive free-space miss count for occupied voxels (cleared on hits).
+  std::vector<unsigned char> occupied_miss_streak_;
   std::vector<double> distance_buffer_neg_;
   std::vector<double> distance_buffer_;
   std::vector<double> tmp_buffer1_;

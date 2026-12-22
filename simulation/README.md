@@ -92,10 +92,14 @@ bash simulation/run.sh scene:=indoor3 session:=load
 `ls -lh simulation/runtime/maps/map_prior`。可通过 `map_prior_dir:=/path/to/data`
 更换存储根目录；`fresh` 不触碰这些文件。`load` 要求两个先验文件均有效，且会校验
 占据图尺寸和原点，不匹配时启动失败而不会退化成空地图。保存采用临时文件替换，避免
-中断写入破坏已有文件。PCD 按 `/fuel/cloud_world` 的世界坐标直接拼接，因此再次运行
-必须保持场景和局部坐标原点一致。FUEL 自己保存的 PCD 只是点云累积，不负责跨任意初始位姿
-重定位；仿真使用 PX4 局部里程计，不启动 FAST-LIO。独立的 LTAOM/PCL 后端可另外执行历史地图
-匹配和位姿图校正，具体见下文。
+中断写入破坏已有文件。仿真默认由 `dense_pcd_accumulator` 单独生成 `merged_map.pcd`：
+它订阅 Gazebo 原始 `/iris_0/mid360/points` 和当前对齐里程计，按雷达外参逐帧变换并累积，
+不再经过 Faster-LIO 的 `point_filter_num: 3` 抽稀，也不做 `map_ros` 的 0.25 m 体素压缩；
+该节点只接管 `merged_map.pcd`，不改变 FUEL 占据图、LTAOM 先验或其它点云话题。需要恢复
+旧行为时可传 `dense_pcd_enabled:=false`。PCD 按当前对齐里程计的世界坐标直接拼接，因此再次
+运行必须保持场景和局部坐标原点一致。FUEL 自己保存的 PCD 只是点云累积，不负责跨任意初始位姿
+重定位。仿真启用 `lio_enabled:=true` 时，前端定位与去畸变由 Faster-LIO 提供；未启用时
+使用 PX4 局部里程计。独立的 LTAOM/PCL 后端可另外执行历史地图匹配和位姿图校正，具体见下文。
 
 **地图分辨率必须一致**：当前仿真使用 0.2 m 分辨率，地图网格为 `400×320×30`。
 旧版 0.1 m 地图（`800×640×60`）不能直接 `session:=load`，否则 SDFMap 会报告网格
@@ -119,7 +123,7 @@ bash simulation/run.sh scene:=indoor3 session:=load
 首次 `save` 时 FUEL 使用标准 MAVROS `map` 坐标执行探索，LTAOM 后端只为后续重定位构建先验。
 在后续 `load` 中，LTAOM 匹配历史地图并校正坐标；校正完成后只解除 FUEL 的启动门控，
 继续保留 `std_loop` 回环检测与 GTSAM 位姿图优化。`ltaom_odom_adapter` 持续接收前端注入和
-回环修正并发布对齐里程计；探索规划始终由 FUEL 独立执行，不启动或切换到 FAST-LIO。
+回环修正并发布对齐里程计；探索规划始终由 FUEL 独立执行，不会额外启动第二套 LIO 前端。
 
 ```bash
 # 首次运行：FUEL 探索，后台记录 LTAOM 重定位先验，并保存两套先验
@@ -129,15 +133,39 @@ bash simulation/run.sh scene:=indoor4 session:=save
 bash simulation/run.sh scene:=indoor4 session:=load
 ```
 
+
+`load` 模式与第一次运行使用相同出生位置和局部坐标原点，因此 LTAOM 会以“同原点对齐”
+启动：`ltaom_odom_adapter` 直接发布对齐后的历史地图坐标里程计并把 `/ltaom/localized`
+置为 `true`；GTSAM 位姿图固定首帧，并拒绝与当前位姿偏差超过 0.75 m / 20° 或高度低于
+0.5 m 的历史回环，避免地面悬停时的错误回环把整幅地图拉偏。无人机起飞后，与已访问
+区域一致的 LTAOM 回环仍会实时修正里程计漂移并保持在地图内。
+
+`load` 且 `lio_enabled:=true` 时，`ltaom_odom_adapter` 输出的是经过历史地图回环修正的
+Faster-LIO 位姿（与首次 LIO 建图同一坐标来源），并用该位姿和 MAVROS 位姿动态计算
+`ltaom_map -> map` 的控制变换。这样第二次运行的扫描点云能与首次 LIO 占据图保持在
+同一坐标系，不会因为两套里程计漂移不同而把已加载的旧栅格逐步抹掉。
+
+仿真所有会话默认使用 `sdf_map/clear_miss_threshold=5`：已占据体素必须被连续 5 帧自由
+射线穿过，才会按原 log-odds 规则被清除；中间一旦再次命中则重新计数。这样既不会因为
+单条射线擦出假缺口，也保留了误占据栅格（如位姿修正后的重影）在连续观测下被逐渐纠正的
+能力。需要恢复原始“单次 miss 即更新”的行为可在启动时追加 `clear_miss_threshold:=1`。
+
+仿真默认启用已知区域跳过建图（`map_ros/skip_known_cloud=true`）：`map_ros` 每帧先检查
+点云落点以及传感器到点的射线路径是否经过 UNKNOWN 体素；如果整帧只落在已知区域，则跳过
+本次 SDFMap 融合（也不会向旧 PCD 累积），避免漂移位姿在已知墙体上叠加第二层栅格。
+一旦视野中出现未知区域恢复融合。可追加 `skip_known_cloud:=false` 关闭该门控；
+`skip_known_cloud_stride` 控制参与检查的点云抽稀步长（默认 1，即逐点检查）。
 `load` 时必须等 `/ltaom/localized` 变成 `true`，任务管理器才会授权探索。全视场定位点云通过
 `/fuel/cloud_localization` 发布；定位之前 `/fuel/cloud_world` 不进入 FUEL 地图。成功后启动终端
 定位成功后，std_loop 回环检测、GTSAM 优化和 adapter 会继续运行；通过不断更新的 PCL 前端
-与 PGO 校正来抑制飞行过程中的位姿漂移。FUEL 不会因此切换到 LTAOM 的 FAST-LIO 探索。
+与 PGO 校正来抑制飞行过程中的位姿漂移；FUEL 始终消费同一套 Faster-LIO 前端输出。
 若 `localized` 长时间为 false，检查三个 LTAOM 先验文件、`/fuel/cloud_localization` 频率以及
 `simulation/runtime/maps/ltaom/lc_debug.txt` 和 `opt_debug.txt` 是否出现当前运行的新关键帧、
 回环与 PGO 日志。点云频率正常不代表重定位已成功。
 
-当前 Gazebo 仿真中，后端使用 MAVROS 局部里程计作为仿真定位输入，不启动 Faster-LIO。
+当前 Gazebo 仿真在 `lio_enabled:=true` 时以 Faster-LIO 作为定位/去畸变前端：LTAOM 与
+FUEL 共用同一份 Faster-LIO 输出，LTAOM 负责历史回环与 PGO 修正；未设置 `lio_enabled` 时
+才退回到 MAVROS 局部里程计。
 使用独立 FUEL / LTAOM 会话时，可明确指定：
 
 ```bash

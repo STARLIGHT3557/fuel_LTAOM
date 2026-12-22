@@ -43,6 +43,10 @@ class LtaomOdomAdapter {
                       correction_rotation_tolerance_, 0.0174532925);
     private_nh_.param("freeze_correction_after_localization",
                       freeze_correction_after_localization_, false);
+    private_nh_.param("max_inflight_translation", max_inflight_translation_, 0.2);
+    private_nh_.param("max_inflight_rotation", max_inflight_rotation_, 0.0872664626);
+    private_nh_.param("assume_aligned_start", assume_aligned_start_, false);
+    private_nh_.param("output_from_lio", output_from_lio_, false);
     if (session != "fresh" && session != "save" && session != "load")
       throw std::invalid_argument("session must be one of fresh, save or load");
     if (world_frame_.empty() || control_frame_.empty() || world_frame_ == control_frame_ ||
@@ -50,15 +54,23 @@ class LtaomOdomAdapter {
         path_match_tolerance_ <= 0.0 || odom_pair_tolerance_ <= 0.0 ||
         correction_translation_tolerance_ <= 0.0 ||
         correction_rotation_tolerance_ <= 0.0 ||
+        max_inflight_translation_ <= 0.0 || max_inflight_rotation_ <= 0.0 ||
         !std::isfinite(max_translation_rate_) || !std::isfinite(max_rotation_rate_) ||
         !std::isfinite(path_match_tolerance_) || !std::isfinite(odom_pair_tolerance_) ||
         !std::isfinite(correction_translation_tolerance_) ||
-        !std::isfinite(correction_rotation_tolerance_)) {
+        !std::isfinite(correction_rotation_tolerance_) ||
+        !std::isfinite(max_inflight_translation_) || !std::isfinite(max_inflight_rotation_)) {
       throw std::invalid_argument("invalid LTAOM odometry adapter parameters");
     }
 
     localized_ = session != "load";
     initial_localization_complete_ = localized_;
+    if (assume_aligned_start_ && session == "load") {
+      // 仿真第二次运行与第一次使用同一出生坐标和 LIO 原点，历史地图坐标系在启动时
+      // 已对齐；无需等待全局重定位，后续仅用经过门控的 LTAOM 回环修正抑制漂移。
+      localized_ = true;
+      initial_localization_complete_ = true;
+    }
     raw_odom_sub_ = nh_.subscribe(raw_odom_topic, 200,
                                   &LtaomOdomAdapter::rawOdomCallback, this);
     body_odom_sub_ = nh_.subscribe(body_odom_topic, 50,
@@ -71,8 +83,9 @@ class LtaomOdomAdapter {
     localization_pub_ = nh_.advertise<std_msgs::Bool>(localization_topic, 1, true);
     timer_ = nh_.createTimer(ros::Duration(0.02), &LtaomOdomAdapter::timerCallback, this);
 
-    ROS_INFO("LTAOM map->odom adapter: PGO=%s local odom=%s session=%s",
-             path_topic.c_str(), local_odom_topic.c_str(), session.c_str());
+    ROS_INFO("LTAOM map->odom adapter: PGO=%s local odom=%s session=%s aligned_start=%d output_from_lio=%d",
+             path_topic.c_str(), local_odom_topic.c_str(), session.c_str(),
+             assume_aligned_start_, output_from_lio_);
   }
 
  private:
@@ -102,6 +115,20 @@ class LtaomOdomAdapter {
       ROS_WARN_THROTTLE(1.0, "Ignoring invalid FASTER-LIO odometry pose");
       return;
     }
+    if (have_raw_pose_ && !last_raw_stamp_.isZero()) {
+      const double dt = (msg->header.stamp - last_raw_stamp_).toSec();
+      if (dt > 1e-4 && dt < 0.5) {
+        const Eigen::Vector3d velocity_world =
+            (pose.translation() - latest_raw_pose_.translation()) / dt;
+        latest_raw_body_velocity_ = latest_raw_pose_.linear().transpose() * velocity_world;
+      } else {
+        latest_raw_body_velocity_.setZero();
+      }
+    }
+    latest_raw_pose_ = pose;
+    latest_raw_odom_ = *msg;
+    last_raw_stamp_ = msg->header.stamp;
+    have_raw_pose_ = true;
     raw_odom_.push_back(*msg);
     while (raw_odom_.size() > 2000) raw_odom_.pop_front();
   }
@@ -199,8 +226,27 @@ class LtaomOdomAdapter {
       ROS_WARN_THROTTLE(1.0, "Ignoring invalid LTAOM optimized pose");
       return;
     }
-    desired_correction_ = optimized_pose * raw_pose.inverse();
+    const Eigen::Isometry3d correction = optimized_pose * raw_pose.inverse();
     last_pgo_stamp_ = stamp;
+
+    // 初始定位完成后只接受小幅回环修正，避免一次大跳变把旧占据图
+    // 或正在执行的轨迹推到错误坐标；初始定位阶段仍允许较大修正收敛。
+    if (initial_localization_complete_) {
+      const Eigen::Isometry3d delta = current_correction_.inverse() * correction;
+      const double translation_delta = delta.translation().norm();
+      const double rotation_delta = Eigen::AngleAxisd(delta.linear()).angle();
+      if (translation_delta > max_inflight_translation_ ||
+          rotation_delta > max_inflight_rotation_) {
+        ROS_WARN_THROTTLE(1.0,
+            "Rejected in-flight LTAOM correction: delta t=%.3f m r=%.3f rad "
+            "beyond gate (%.3f m, %.3f rad)",
+            translation_delta, rotation_delta, max_inflight_translation_,
+            max_inflight_rotation_);
+        return;
+      }
+    }
+
+    desired_correction_ = correction;
     have_correction_ = true;
     if (!initial_localization_complete_) {
       initial_localization_pending_ = true;
@@ -242,11 +288,48 @@ class LtaomOdomAdapter {
     }
   }
 
+  bool outputReady() const {
+    if (output_from_lio_) return have_raw_pose_ && have_local_odom_;
+    return have_local_odom_ && have_lio_to_control_;
+  }
+
   Eigen::Isometry3d mapToControl() const {
+    if (output_from_lio_ && have_raw_pose_ && have_local_odom_) {
+      Eigen::Isometry3d control_body;
+      if (poseTransform(latest_local_odom_.pose.pose, control_body)) {
+        // 仿真 LIO 里程计与历史地图同源，直接用修正后的 LIO 位姿计算
+        // ltaom_map 到 MAVROS 控制系 map 的动态变换，避免两套里程计漂移不同
+        // 导致规划轨迹和建图点云错位。
+        return (current_correction_ * latest_raw_pose_) * control_body.inverse();
+      }
+    }
     return current_correction_ * lio_to_control_;
   }
 
   void publishAlignedOdometry() {
+    if (output_from_lio_) {
+      if (!have_raw_pose_) return;
+      const Eigen::Isometry3d map_body = current_correction_ * latest_raw_pose_;
+      const Eigen::Quaterniond map_rotation = orientation(map_body);
+      nav_msgs::Odometry output = latest_raw_odom_;
+      output.header.frame_id = world_frame_;
+      output.pose.pose.position.x = map_body.translation().x();
+      output.pose.pose.position.y = map_body.translation().y();
+      output.pose.pose.position.z = map_body.translation().z();
+      output.pose.pose.orientation.w = map_rotation.w();
+      output.pose.pose.orientation.x = map_rotation.x();
+      output.pose.pose.orientation.y = map_rotation.y();
+      output.pose.pose.orientation.z = map_rotation.z();
+      output.twist.twist.linear.x = latest_raw_body_velocity_.x();
+      output.twist.twist.linear.y = latest_raw_body_velocity_.y();
+      output.twist.twist.linear.z = latest_raw_body_velocity_.z();
+      output.twist.twist.angular.x = 0.0;
+      output.twist.twist.angular.y = 0.0;
+      output.twist.twist.angular.z = 0.0;
+      output.child_frame_id = "base_link";
+      odom_pub_.publish(output);
+      return;
+    }
     if (!have_local_odom_ || !have_lio_to_control_) return;
     Eigen::Isometry3d control_body;
     if (!poseTransform(latest_local_odom_.pose.pose, control_body)) return;
@@ -291,7 +374,14 @@ class LtaomOdomAdapter {
     advanceCorrection((event.current_real - event.last_real).toSec());
     publishAlignedOdometry();
 
-    if (have_lio_to_control_) {
+    if (outputReady()) {
+      if (assume_aligned_start_ && !aligned_start_announced_) {
+        aligned_start_announced_ = true;
+        ROS_INFO("LTAOM aligned-start localization active: using prior map origin");
+        for (int i = 1; i <= 10; ++i) {
+          ROS_INFO("[定位成功提示 %d/10] 历史地图坐标已对齐，可以开始第二次探索。", i);
+        }
+      }
       geometry_msgs::TransformStamped transform;
       transform.header.stamp = ros::Time::now();
       transform.header.frame_id = world_frame_;
@@ -310,7 +400,7 @@ class LtaomOdomAdapter {
     }
 
     std_msgs::Bool status;
-    status.data = localized_ && have_lio_to_control_;
+    status.data = localized_ && outputReady();
     localization_pub_.publish(status);
   }
 
@@ -321,6 +411,10 @@ class LtaomOdomAdapter {
   tf2_ros::TransformBroadcaster tf_broadcaster_;
   std::deque<nav_msgs::Odometry> raw_odom_, body_odom_, local_odom_;
   nav_msgs::Odometry latest_local_odom_;
+  nav_msgs::Odometry latest_raw_odom_;
+  Eigen::Isometry3d latest_raw_pose_{Eigen::Isometry3d::Identity()};
+  Eigen::Vector3d latest_raw_body_velocity_{Eigen::Vector3d::Zero()};
+  ros::Time last_raw_stamp_;
   ros::Time last_pgo_stamp_;
   Eigen::Isometry3d current_correction_{Eigen::Isometry3d::Identity()};
   Eigen::Isometry3d desired_correction_{Eigen::Isometry3d::Identity()};
@@ -330,10 +424,15 @@ class LtaomOdomAdapter {
   double path_match_tolerance_{0.2}, odom_pair_tolerance_{0.05};
   double correction_translation_tolerance_{0.05};
   double correction_rotation_tolerance_{0.0174532925};
+  double max_inflight_translation_{0.2}, max_inflight_rotation_{0.0872664626};
   bool have_local_odom_{false}, have_lio_to_control_{false}, have_correction_{false};
+  bool have_raw_pose_{false};
   bool localized_{true}, initial_localization_complete_{true};
   bool initial_localization_pending_{false};
   bool freeze_correction_after_localization_{false};
+  bool assume_aligned_start_{false};
+  bool aligned_start_announced_{false};
+  bool output_from_lio_{false};
 };
 
 int main(int argc, char** argv) {

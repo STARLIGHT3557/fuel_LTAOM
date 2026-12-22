@@ -16,6 +16,7 @@ catkin_install_python(PROGRAMS
   scripts/publish_scene_markers.py
   scripts/sim_livox_bridge.py
   scripts/lio_odom_relay.py
+  scripts/dense_pcd_accumulator.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(PROGRAMS scripts/px4_sitl.sh DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(DIRECTORY launch config scan_mode DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})

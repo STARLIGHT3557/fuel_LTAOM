@@ -50,6 +50,8 @@ void SDFMap::initMap(ros::NodeHandle& nh) {
   nh.param("sdf_map/p_occ", mp_->p_occ_, 0.80);
   nh.param("sdf_map/max_ray_length", mp_->max_ray_length_, -0.1);
   nh.param("sdf_map/virtual_ceil_height", mp_->virtual_ceil_height_, -0.1);
+  nh.param("sdf_map/clear_miss_threshold", mp_->clear_miss_threshold_, 1);
+  if (mp_->clear_miss_threshold_ < 1) mp_->clear_miss_threshold_ = 1;
 
   auto logit = [](const double& x) { return log(x / (1 - x)); };
   mp_->prob_hit_log_ = logit(mp_->p_hit_);
@@ -66,6 +68,7 @@ void SDFMap::initMap(ros::NodeHandle& nh) {
   int buffer_size = mp_->map_voxel_num_(0) * mp_->map_voxel_num_(1) * mp_->map_voxel_num_(2);
   md_->occupancy_buffer_ = vector<double>(buffer_size, mp_->clamp_min_log_ - mp_->unknown_flag_);
   md_->occupancy_buffer_inflate_ = vector<char>(buffer_size, 0);
+  md_->occupied_miss_streak_ = vector<unsigned char>(buffer_size, 0);
   md_->distance_buffer_neg_ = vector<double>(buffer_size, mp_->default_dist_);
   md_->distance_buffer_ = vector<double>(buffer_size, mp_->default_dist_);
   md_->count_hit_and_miss_ = vector<short>(buffer_size, 0);
@@ -264,7 +267,7 @@ void SDFMap::setCacheOccupancy(const int& adr, const int& occ) {
 void SDFMap::inputPointCloud(
     const pcl::PointCloud<pcl::PointXYZ>& points, const int& point_num,
     const Eigen::Vector3d& camera_pos) {
-  if (point_num == 0) return;
+  if (point_num == 0 || !camera_pos.allFinite() || !isInMap(camera_pos)) return;
   md_->raycast_num_ += 1;
 
   Eigen::Vector3d update_min = camera_pos;
@@ -282,6 +285,7 @@ void SDFMap::inputPointCloud(
   for (int i = 0; i < point_num; ++i) {
     auto& pt = points.points[i];
     pt_w << pt.x, pt.y, pt.z;
+    if (!pt_w.allFinite()) continue;
     int tmp_flag;
     // Set flag for projected point
     if (!isInMap(pt_w)) {
@@ -290,17 +294,16 @@ void SDFMap::inputPointCloud(
       length = (pt_w - camera_pos).norm();
       if (length > mp_->max_ray_length_)
         pt_w = (pt_w - camera_pos) / length * mp_->max_ray_length_ + camera_pos;
-      if (pt_w[2] < 0.2) continue;
       tmp_flag = 0;
     } else {
       length = (pt_w - camera_pos).norm();
       if (length > mp_->max_ray_length_) {
         pt_w = (pt_w - camera_pos) / length * mp_->max_ray_length_ + camera_pos;
-        if (pt_w[2] < 0.2) continue;
         tmp_flag = 0;
       } else
         tmp_flag = 1;
     }
+    if (!isInMap(pt_w)) continue;
     posToIndex(pt_w, idx);
     vox_adr = toAddress(idx);
     setCacheOccupancy(vox_adr, tmp_flag);
@@ -340,13 +343,64 @@ void SDFMap::inputPointCloud(
     double log_odds_update =
         md_->count_hit_[adr] >= md_->count_miss_[adr] ? mp_->prob_hit_log_ : mp_->prob_miss_log_;
     md_->count_hit_[adr] = md_->count_miss_[adr] = 0;
-    if (md_->occupancy_buffer_[adr] < mp_->clamp_min_log_ - 1e-3)
-      md_->occupancy_buffer_[adr] = mp_->min_occupancy_log_;
+    const double previous = md_->occupancy_buffer_[adr];
+    const bool was_occupied = previous > mp_->min_occupancy_log_;
+    double updated = previous;
+    if (previous < mp_->clamp_min_log_ - 1e-3)
+      updated = mp_->min_occupancy_log_;
 
+    if (log_odds_update > 0.0) {
+      md_->occupied_miss_streak_[adr] = 0;
+      updated += log_odds_update;
+    } else if (was_occupied && mp_->clear_miss_threshold_ > 1) {
+      // 已占据栅格需要连续多条自由射线穿过才允许按原始 log-odds 规则被清除，
+      // 避免单条射线擦出假缺口；中间一旦有命中则重新计数。
+      if (md_->occupied_miss_streak_[adr] < mp_->clear_miss_threshold_)
+        ++md_->occupied_miss_streak_[adr];
+      if (md_->occupied_miss_streak_[adr] >= mp_->clear_miss_threshold_)
+        updated += log_odds_update;
+    } else {
+      updated += log_odds_update;
+    }
+
+    if (updated <= mp_->min_occupancy_log_)
+      md_->occupied_miss_streak_[adr] = 0;
     md_->occupancy_buffer_[adr] = std::min(
-        std::max(md_->occupancy_buffer_[adr] + log_odds_update, mp_->clamp_min_log_),
-        mp_->clamp_max_log_);
+        std::max(updated, mp_->clamp_min_log_), mp_->clamp_max_log_);
   }
+}
+
+bool SDFMap::frameHasUnknown(const pcl::PointCloud<pcl::PointXYZ>& points,
+                             const int& point_num, const Eigen::Vector3d& camera_pos,
+                             int point_stride) {
+  if (point_num <= 0 || !camera_pos.allFinite() || !isInMap(camera_pos)) return false;
+  point_stride = std::max(1, point_stride);
+  for (int i = 0; i < point_num; i += point_stride) {
+    const auto& pt = points.points[i];
+    Eigen::Vector3d pt_w(pt.x, pt.y, pt.z);
+    if (!pt_w.allFinite()) continue;
+    if (!isInMap(pt_w)) {
+      pt_w = closetPointInMap(pt_w, camera_pos);
+      const double length = (pt_w - camera_pos).norm();
+      if (length > mp_->max_ray_length_)
+        pt_w = (pt_w - camera_pos) / length * mp_->max_ray_length_ + camera_pos;
+    } else {
+      const double length = (pt_w - camera_pos).norm();
+      if (length > mp_->max_ray_length_)
+        pt_w = (pt_w - camera_pos) / length * mp_->max_ray_length_ + camera_pos;
+    }
+    if (!isInMap(pt_w)) continue;
+    Eigen::Vector3i idx;
+    posToIndex(pt_w, idx);
+    if (getOccupancy(idx) == UNKNOWN) return true;
+    caster_->input(pt_w, camera_pos);
+    caster_->nextId(idx);
+    while (caster_->nextId(idx)) {
+      if (!isInMap(idx)) continue;
+      if (getOccupancy(idx) == UNKNOWN) return true;
+    }
+  }
+  return false;
 }
 
 Eigen::Vector3d

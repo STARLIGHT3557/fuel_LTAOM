@@ -65,11 +65,6 @@ if [[ "$simulation_ltaom_localize" == true &&
   echo "ltaom_localize=true requires ltaom_enabled=true and session:=load" >&2
   exit 2
 fi
-if [[ "$simulation_lio_enabled" == true ]]; then
-  # LIO 直连模式不经过 LTAOM 重定位后端；launch 内也会再次互斥。
-  simulation_ltaom_enabled=false
-  simulation_ltaom_localize=false
-fi
 if [[ -z "$simulation_fuel_world_frame" ]]; then
   if [[ "$simulation_ltaom_localize" == true ]]; then
     simulation_fuel_world_frame="$simulation_ltaom_world_frame"
@@ -80,6 +75,8 @@ fi
 if [[ -z "$simulation_odom_topic" ]]; then
   if [[ "$simulation_ltaom_localize" == true ]]; then
     simulation_odom_topic=/ltaom/odom_aligned
+  elif [[ "$simulation_lio_enabled" == true ]]; then
+    simulation_odom_topic=/sim/lio/odom
   else
     simulation_odom_topic=/iris_0/mavros/local_position/odom
   fi

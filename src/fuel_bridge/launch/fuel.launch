@@ -32,6 +32,10 @@
   <arg name="pcd_save_path"
        default="$(eval {'fresh': '', 'save': arg('map_prior_dir') + '/map_prior/merged_map.pcd', 'load': arg('map_prior_dir') + '/map_prior/merged_map.pcd'}[arg('session')])"/>
   <arg name="pcd_max_points" default="2000000"/>
+  <!-- 已占据体素至少需要连续这么多条自由射线穿过才允许被清除；1 为原始行为。 -->
+  <arg name="clear_miss_threshold" default="1"/>
+  <arg name="skip_known_cloud" default="false"/>
+  <arg name="skip_known_cloud_stride" default="1"/>
   <arg name="pcd_voxel_leaf" default="0.25"/>
   <arg name="lidar_frame" default="lidar_link"/>
   <arg name="map_size_x" default="48.0"/>
@@ -76,6 +80,12 @@
   <rosparam ns="exploration_node" command="load" file="$(arg view_config)"/>
   <param name="exploration_node/sdf_map/ground_height" value="$(arg map_ground_height)"/>
   <param name="exploration_node/sdf_map/virtual_ceil_height" value="$(arg virtual_ceil_height)"/>
+  <param name="exploration_node/sdf_map/clear_miss_threshold"
+         value="$(arg clear_miss_threshold)"/>
+  <param name="exploration_node/map_ros/skip_known_cloud"
+         value="$(arg skip_known_cloud)"/>
+  <param name="exploration_node/map_ros/skip_known_cloud_stride"
+         value="$(arg skip_known_cloud_stride)"/>
   <param name="exploration_node/world_frame" value="$(arg world_frame)"/>
   <param name="exploration_node/map_ros/frame_id" value="$(arg world_frame)"/>
   <param name="exploration_node/map_ros/map_load_path" value="$(arg map_load_path)"/>

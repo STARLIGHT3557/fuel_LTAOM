@@ -18,22 +18,33 @@
   <arg name="control_frame" default="map"/>
   <arg name="ltaom_session" default="$(arg session)"/>
   <arg name="map_prior_dir" default="$(arg runtime_dir)/maps"/>
-  <!-- 仿真 Faster-LIO 直连模式（lio_enabled:=true）。与 LTAOM 后端互斥：
-       FUEL 直接使用 LIO 去畸变 body 云与补全速度后的 LIO 里程计。 -->
+  <!-- 仿真 Faster-LIO 前端（lio_enabled:=true）。可与 LTAOM 后端同时启用：
+       LIO 提供去畸变点云/里程计，LTAOM 提供历史地图回环修正。 -->
   <arg name="lio_enabled" default="false"/>
   <arg name="lio_imu_topic" default="/iris_0/mavros/imu/data"/>
   <arg name="lio_cloud_topic" default="/laserMapping/cloud_registered_body"/>
   <arg name="lio_odom_topic" default="/sim/lio/odom"/>
   <arg name="lio_bridge_config"
        default="$(find fuel_xtdrone_sim)/config/sim_lio_bridge.yaml"/>
+  <!-- 用 Gazebo 原始点云（未经 Faster-LIO point_filter_num 抽稀）单独生成更稠密的 merged_map.pcd；
+       只影响最终保存的 PCD，不改变 FUEL 占据图、LTAOM 先验或 Faster-LIO 输出。 -->
+  <arg name="dense_pcd_enabled" default="true"/>
+  <!-- 已占据体素至少要被连续这么多条自由射线穿过才会按 log-odds 被清除；
+       抬高阈值可防止单条射线擦除墙体产生假缺口，同时保留误占据栅格被逐渐纠正的能力。 -->
+  <arg name="clear_miss_threshold" default="5"/>
+  <!-- 已知区域跳过重复建图：当前帧点云和射线只经过已知体素时不更新 SDFMap，
+       进入未知区域时自动恢复建图，避免漂移位姿在旧墙上叠加重影。 -->
+  <arg name="skip_known_cloud" default="true"/>
+  <arg name="skip_known_cloud_stride" default="1"/>
   <arg name="effective_cloud_topic"
-       value="$(eval arg('lio_cloud_topic') if arg('lio_enabled') == 'true' else arg('cloud_topic'))"/>
+       value="$(eval arg('lio_cloud_topic') if arg('lio_enabled') else arg('cloud_topic'))"/>
+  <!-- 坐标/里程计优先级：LTAOM 定位 > Faster-LIO 直连 > MAVROS。 -->
   <arg name="effective_odom_topic"
-       value="$(eval arg('lio_odom_topic') if arg('lio_enabled') == 'true' else arg('odom_topic'))"/>
+       value="$(eval '/ltaom/odom_aligned' if arg('ltaom_localize') else (arg('lio_odom_topic') if arg('lio_enabled') else arg('odom_topic')))"/>
   <arg name="effective_world_frame"
-       value="$(eval 'map' if arg('lio_enabled') == 'true' else arg('fuel_world_frame'))"/>
+       value="$(eval arg('ltaom_world_frame') if arg('ltaom_localize') else ('map' if arg('lio_enabled') else arg('fuel_world_frame')))"/>
   <arg name="effective_bridge_config"
-       value="$(eval arg('lio_bridge_config') if arg('lio_enabled') == 'true' else '')"/>
+       value="$(eval arg('lio_bridge_config') if arg('lio_enabled') else '')"/>
   <arg name="spawn_x" default="$(eval {'indoor2': -2.5, 'indoor3': -3.0, 'indoor4': 0.0}[arg('scene')])"/>
   <arg name="spawn_y" default="$(eval {'indoor2': 1.0, 'indoor3': -2.0, 'indoor4': -1.0}[arg('scene')])"/>
   <arg name="max_vel" default="2.0"/>
@@ -74,26 +85,52 @@
     </include>
   </group>
   <param name="iris_0/mavros/local_position/frame_id" value="$(arg world_frame)"/>
-  <!-- lio_enabled 时不启动 LTAOM 后端，避免两套 map 帧/里程计同时驱动 FUEL。 -->
-  <include if="$(eval arg('ltaom_enabled') == 'true' and arg('lio_enabled') != 'true')"
+  <!-- LTAOM 与 Faster-LIO 可同时启用，构成 Faster-LIO → LTAOM → FUEL 串联链：
+       LIO 提供前端点云/里程计，LTAOM 提供回环与 map 坐标修正，FUEL 只使用最终
+       修正后里程计。lio_enabled 时 LTAOM 输入切到 /laserMapping 输出。 -->
+  <include if="$(arg ltaom_enabled)"
            file="$(find fuel_bridge)/launch/ltaom_backend.launch">
     <arg name="session" value="$(arg ltaom_session)"/>
     <arg name="map_prior_dir" value="$(arg map_prior_dir)"/>
     <arg name="world_frame" value="$(arg ltaom_world_frame)"/>
     <arg name="control_frame" value="$(arg control_frame)"/>
-    <arg name="raw_odom_topic" value="/iris_0/mavros/local_position/odom"/>
-    <arg name="body_odom_topic" value="/iris_0/mavros/local_position/odom"/>
+    <arg name="raw_odom_topic"
+         value="$(eval '/laserMapping/odometry' if arg('lio_enabled') else '/iris_0/mavros/local_position/odom')"/>
+    <arg name="body_odom_topic"
+         value="$(eval '/laserMapping/odometry_body' if arg('lio_enabled') else '/iris_0/mavros/local_position/odom')"/>
     <arg name="local_odom_topic" value="/iris_0/mavros/local_position/odom"/>
     <arg name="cloud_topic" value="/fuel/cloud_localization"/>
     <arg name="map_to_control_topic" value="/ltaom/map_to_odom"/>
     <arg name="stop_after_localization" value="false"/>
-    <arg name="freeze_correction_after_localization" value="$(eval arg('ltaom_session') == 'load')"/>
+    <arg name="freeze_correction_after_localization" value="false"/>
+    <!-- 仿真 load 与 save 出生位置/LIO 原点一致，启动即以历史地图原点的坐标对齐，
+         LTAOM 回环只用于实时小幅位姿修正。 -->
+    <arg name="prior_aligned_start" value="$(arg ltaom_localize)"/>
+    <arg name="prior_lc_max_translation"
+         value="$(eval 0.75 if arg('ltaom_localize') else 1.0)"/>
+    <arg name="prior_lc_min_z"
+         value="$(eval 0.5 if arg('ltaom_localize') else -1000000000.0)"/>
+    <arg name="max_inflight_translation"
+         value="$(eval 1.0 if arg('ltaom_localize') else 0.2)"/>
+    <arg name="max_inflight_rotation"
+         value="$(eval 0.34906585 if arg('ltaom_localize') else 0.0872664626)"/>
+    <arg name="output_from_lio" value="$(arg lio_enabled)"/>
   </include>
-  <include if="$(eval arg('lio_enabled') == 'true')"
+  <include if="$(arg lio_enabled)"
            file="$(find fuel_xtdrone_sim)/launch/sim_lio.launch">
     <arg name="raw_cloud_topic" value="$(arg cloud_topic)"/>
     <arg name="imu_topic" value="$(arg lio_imu_topic)"/>
   </include>
+  <node if="$(eval arg('dense_pcd_enabled') and arg('session') != 'fresh')"
+        pkg="fuel_xtdrone_sim" type="dense_pcd_accumulator.py"
+        name="dense_pcd_accumulator" output="screen">
+    <rosparam command="load" file="$(arg runtime_dir)/sensor.yaml"/>
+    <param name="cloud_topic" value="$(arg cloud_topic)"/>
+    <param name="odom_topic" value="$(arg effective_odom_topic)"/>
+    <param name="session" value="$(arg session)"/>
+    <param name="pcd_path" value="$(arg map_prior_dir)/map_prior/merged_map.pcd"/>
+    <param name="save_topic" value="/save_occ_map"/>
+  </node>
   <include file="$(find uav_controller)/launch/geometric_controller.launch">
     <arg name="params_file" value="$(arg controller_params)"/>
   </include>
@@ -122,6 +159,14 @@
     <arg name="battery_topic" value="/iris_0/mavros/battery"/>
     <arg name="session" value="$(arg session)"/>
     <arg name="map_prior_dir" value="$(arg map_prior_dir)"/>
+    <!-- 稠密 PCD 节点接管 merged_map.pcd 时关闭 map_ros 的旧 PCD 累积，避免双写。 -->
+    <arg name="pcd_load_path"
+         value="$(eval '' if arg('dense_pcd_enabled') else (arg('map_prior_dir') + '/map_prior/merged_map.pcd' if arg('session') == 'load' else ''))"/>
+    <arg name="pcd_save_path"
+         value="$(eval '' if arg('dense_pcd_enabled') else (arg('map_prior_dir') + '/map_prior/merged_map.pcd' if arg('session') != 'fresh' else ''))"/>
+    <arg name="clear_miss_threshold" value="$(arg clear_miss_threshold)"/>
+    <arg name="skip_known_cloud" value="$(arg skip_known_cloud)"/>
+    <arg name="skip_known_cloud_stride" value="$(arg skip_known_cloud_stride)"/>
     <arg name="map_size_x" value="80.0"/>
     <arg name="map_size_y" value="64.0"/>
     <arg name="map_size_z" value="6.0"/>

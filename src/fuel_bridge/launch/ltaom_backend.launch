@@ -9,8 +9,21 @@
   <arg name="cloud_topic" default="/fuel/cloud_world"/>
   <arg name="map_to_control_topic" default="/ltaom/map_to_odom"/>
   <arg name="node_start_delay" default="1.0"/>
-  <arg name="freeze_correction_after_localization"
-       default="$(eval arg('session') == 'load')"/>
+  <!-- load 定位成功后仍接受经过幅度门控的实时回环修正，用于抑制第二次探索漂移；
+       设置 true 可完全冻结修正。 -->
+  <arg name="freeze_correction_after_localization" default="false"/>
+  <!-- 定位成功后单次回环修正的平移/旋转门控，超限的修正会被拒绝。 -->
+  <arg name="max_inflight_translation" default="0.2"/>
+  <arg name="max_inflight_rotation" default="0.0872664626"/>
+  <!-- load 模式假定当前里程计原点与历史地图原点一致：固定首帧并拒绝与当前位姿
+       偏差过大的历史回环，避免地面悬停等场景产生错误重定位。 -->
+  <arg name="prior_aligned_start" default="false"/>
+  <arg name="prior_lc_max_translation" default="1.0"/>
+  <arg name="prior_lc_max_rotation" default="0.34906585"/>
+  <arg name="prior_lc_min_z" default="-1.0e9"/>
+  <!-- true 时输出修正后的 Faster-LIO 位姿（与首次 LIO 建图同源），
+       map->control 动态由修正 LIO 位姿和 MAVROS 位姿计算。 -->
+  <arg name="output_from_lio" default="false"/>
   <!-- Kept for launch-file compatibility. LTAOM loop processing and corrections
        intentionally remain active after initial localization for in-flight
        front-end injections. FUEL remains the only exploration planner. -->
@@ -20,6 +33,10 @@
        value="$(eval {'fresh': 0, 'save': 2, 'load': 1}[arg('session')])"/>
   <param name="multisession_mode" type="int" value="$(arg multisession_mode)"/>
   <param name="SaveDir" value="$(arg map_prior_dir)/ltaom/"/>
+  <param name="PriorAlignedStart" value="$(arg prior_aligned_start)"/>
+  <param name="PriorLcMaxTranslation" value="$(arg prior_lc_max_translation)"/>
+  <param name="PriorLcMaxRotation" value="$(arg prior_lc_max_rotation)"/>
+  <param name="PriorLcMinZ" value="$(arg prior_lc_min_z)"/>
   <param name="lcd_config_path" value="$(find std_loop)/config/config_avia.yaml"/>
   <rosparam command="load"
             file="$(find loop_optimization)/launch/loopopt_config_avia.yaml"/>
@@ -53,5 +70,9 @@
          Save/fresh modes keep collecting corrections and prior-map data. -->
     <param name="freeze_correction_after_localization"
            value="$(arg freeze_correction_after_localization)"/>
+    <param name="max_inflight_translation" value="$(arg max_inflight_translation)"/>
+    <param name="max_inflight_rotation" value="$(arg max_inflight_rotation)"/>
+    <param name="assume_aligned_start" value="$(arg prior_aligned_start)"/>
+    <param name="output_from_lio" value="$(arg output_from_lio)"/>
   </node>
 </launch>
