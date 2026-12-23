@@ -75,6 +75,63 @@ class DensePcdAccumulatorTest(unittest.TestCase):
         points = self.module.extract_xyz_fields(Msg())
         np.testing.assert_allclose(points, [[1.0, 2.0, 3.0], [-1.0, -2.0, -3.0]])
 
+    def test_voxel_downsample_averages_points_inside_same_voxel(self):
+        points = np.array([[0.01, 0.02, 0.03],
+                           [0.07, 0.06, 0.05],
+                           [0.31, 0.02, 0.03]], dtype=np.float32)
+        down = self.module.voxel_downsample(points, 0.1)
+        self.assertEqual(down.shape, (2, 3))
+        np.testing.assert_allclose(down[0], [0.04, 0.04, 0.04], atol=1e-5)
+
+    def test_voxel_downsample_empty_and_invalid_leaf(self):
+        empty = self.module.voxel_downsample(np.empty((0, 3), dtype=np.float32), 0.1)
+        self.assertEqual(empty.shape, (0, 3))
+        points = np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
+        np.testing.assert_allclose(
+            self.module.voxel_downsample(points, 0.0), points)
+
+    def test_frame_touches_unknown_only_for_unknown_voxels(self):
+        grid = np.ones((10, 10, 10), dtype=bool)
+        origin = np.array([0.0, 0.0, 0.0])
+        known = (grid, origin, 0.2)
+        points = np.array([[1.0, 1.0, 1.0]], dtype=np.float32)
+        sensor = np.array([0.5, 0.5, 0.5])
+        self.assertFalse(self.module.frame_touches_unknown(
+            points, sensor, known, 0.2))
+        grid[5, 5, 5] = False
+        self.assertTrue(self.module.frame_touches_unknown(
+            points, sensor, known, 0.2))
+        # Out-of-map points do not count as unknown.
+        far = np.array([[50.0, 50.0, 50.0]], dtype=np.float32)
+        self.assertFalse(self.module.frame_touches_unknown(
+            far, sensor, known, 0.2))
+
+    def test_mark_known_updates_endpoint_voxels(self):
+        grid = np.zeros((10, 10, 10), dtype=bool)
+        known = (grid, np.array([0.0, 0.0, 0.0]), 0.2)
+        points = np.array([[1.0, 1.0, 1.0]], dtype=np.float32)
+        self.module.mark_known(points, known, 0.2)
+        self.assertTrue(grid[5, 5, 5])
+
+    def test_load_known_grid_reads_occupancy_threshold(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "occ_map.bin")
+            dims = (2, 2, 2)
+            origin = (-1.0, -1.0, -1.0)
+            # logit(0.12)-0.01 is unknown, anything above threshold is known.
+            unknown = math.log(0.12 / 0.88) - 0.01
+            values = np.array([unknown, 0.0, 1.386, 2.0, unknown, 0.0, 0.5, 1.0])
+            with open(path, "wb") as stream:
+                stream.write(struct.pack("<3i", *dims))
+                stream.write(struct.pack("<3d", *origin))
+                stream.write(values.astype("<f8").tobytes())
+            grid, loaded_origin, resolution = self.module.load_known_grid(path, 0.2)
+        self.assertEqual(grid.shape, dims)
+        self.assertEqual(grid.dtype, bool)
+        self.assertEqual(int(grid.sum()), 6)
+        np.testing.assert_allclose(loaded_origin, origin)
+        self.assertEqual(resolution, 0.2)
+
 
 if __name__ == "__main__":
     unittest.main()

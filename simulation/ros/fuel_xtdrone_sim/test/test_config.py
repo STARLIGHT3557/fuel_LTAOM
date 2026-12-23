@@ -127,6 +127,14 @@ class SimulationConfigTest(unittest.TestCase):
                          '$(arg effective_odom_topic)')
         self.assertEqual(node.find("param[@name='pcd_path']").get('value'),
                          '$(arg map_prior_dir)/map_prior/merged_map.pcd')
+        self.assertEqual(node.find("param[@name='occ_map_path']").get('value'),
+                         '$(arg map_prior_dir)/map_prior/occ_map.bin')
+        self.assertEqual(node.find("param[@name='voxel_leaf']").get('value'),
+                         '$(arg dense_pcd_voxel_leaf)')
+        self.assertEqual(node.find("param[@name='skip_known_cloud']").get('value'),
+                         '$(arg skip_known_cloud)')
+        self.assertEqual(args['dense_pcd_voxel_leaf'], '0.1')
+        self.assertEqual(args['dense_pcd_compact_max_points'], '10000000')
         fuel_include = launch.find(
             "include[@file=\"$(find fuel_bridge)/launch/fuel.launch\"]")
         forwarded_args = {arg.get('name'): arg.get('value')

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -435,7 +436,23 @@ class LtaomOdomAdapter {
   bool output_from_lio_{false};
 };
 
+namespace {
+// glibc starts C++ programs in the "C" locale regardless of the environment;
+// log4cxx then converts UTF-8 log strings to "?" per byte. Enable the UTF-8
+// environment locale so Chinese ROS_INFO messages render correctly.
+void enableUtf8Locale() {
+  if (std::setlocale(LC_ALL, "") != nullptr) {
+    const char* current = std::setlocale(LC_CTYPE, nullptr);
+    if (current != nullptr && std::string(current) != "C")
+      return;
+  }
+  if (std::setlocale(LC_ALL, "C.UTF-8") == nullptr)
+    std::setlocale(LC_ALL, "zh_CN.UTF-8");
+}
+}  // namespace
+
 int main(int argc, char** argv) {
+  enableUtf8Locale();
   ros::init(argc, argv, "ltaom_odom_adapter");
   try {
     LtaomOdomAdapter adapter;

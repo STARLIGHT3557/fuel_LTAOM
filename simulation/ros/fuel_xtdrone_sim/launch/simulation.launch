@@ -36,6 +36,10 @@
        进入未知区域时自动恢复建图，避免漂移位姿在旧墙上叠加重影。 -->
   <arg name="skip_known_cloud" default="true"/>
   <arg name="skip_known_cloud_stride" default="1"/>
+  <!-- merged_map.pcd 保存时的体素降采样粒度与内存压缩阈值（0.1 m 约把数千万原始点降到百万级）。 -->
+  <arg name="dense_pcd_voxel_leaf" default="0.1"/>
+  <arg name="dense_pcd_compact_max_points" default="10000000"/>
+  <arg name="dense_pcd_probe_stride" default="4"/>
   <arg name="effective_cloud_topic"
        value="$(eval arg('lio_cloud_topic') if arg('lio_enabled') else arg('cloud_topic'))"/>
   <!-- 坐标/里程计优先级：LTAOM 定位 > Faster-LIO 直连 > MAVROS。 -->
@@ -129,7 +133,16 @@
     <param name="odom_topic" value="$(arg effective_odom_topic)"/>
     <param name="session" value="$(arg session)"/>
     <param name="pcd_path" value="$(arg map_prior_dir)/map_prior/merged_map.pcd"/>
+    <param name="occ_map_path" value="$(arg map_prior_dir)/map_prior/occ_map.bin"/>
     <param name="save_topic" value="/save_occ_map"/>
+    <param name="voxel_leaf" value="$(arg dense_pcd_voxel_leaf)"/>
+    <param name="compact_max_points" value="$(arg dense_pcd_compact_max_points)"/>
+    <param name="skip_known_cloud" value="$(arg skip_known_cloud)"/>
+    <param name="probe_stride" value="$(arg dense_pcd_probe_stride)"/>
+    <param name="map_resolution" value="0.2"/>
+    <param name="p_min" value="0.12"/>
+    <rosparam param="map_size">[80.0, 64.0, 6.0]</rosparam>
+    <param name="map_ground_height" value="-1.0"/>
   </node>
   <include file="$(find uav_controller)/launch/geometric_controller.launch">
     <arg name="params_file" value="$(arg controller_params)"/>

@@ -39,9 +39,11 @@ bash simulation/run.sh scene:=indoor4 session:=save
 - **占据地图**：FUEL 的 SDF 占据图，文件为 `map_prior/occ_map.bin`。
 - **点云地图**：`map_prior/merged_map.pcd` 由 `dense_pcd_accumulator` 生成，直接使用
   Gazebo 原始 `/iris_0/mid360/points` 和当前对齐里程计累积世界坐标点云；它绕过
-  Faster-LIO 的 `point_filter_num: 3` 抽稀和 `map_ros` 的 0.25 m 体素压缩，只接管
-  `merged_map.pcd`，不影响 FUEL 占据图、LTAOM 先验或其它点云。`load` 时先加载旧点云，
-  本次运行继续向其中追加，结束时整体写回，即「自动融合 PCD 地图」。
+  Faster-LIO 的 `point_filter_num: 3` 抽稀，只接管 `merged_map.pcd`，不影响 FUEL 占据图、
+  LTAOM 先验或其它点云。加载与保存时按 `dense_pcd_voxel_leaf`（默认 0.1 m）体素降采样，
+  每 1000 万点周期性压缩，避免文件无限增大；已知区域默认跳过（`skip_known_cloud`）。
+  `load` 时先加载旧点云（同样降采样后加入内存），本次运行继续向其中追加，结束时整体写回，
+  即「自动融合 PCD 地图」。
 - **仿真视场**：MID360 仿真保留完整 360° 水平点云输入，与 FUEL 的 360° 雷达模型一致；
   实飞使用独立的 90° 机头视场裁剪配置，不受仿真配置影响。
 - **仿真障碍膨胀**：仿真单独设为 0.2 m。地图分辨率同为 0.2 m，FUEL 将膨胀半径向上

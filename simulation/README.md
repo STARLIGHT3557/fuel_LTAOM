@@ -94,9 +94,11 @@ bash simulation/run.sh scene:=indoor3 session:=load
 占据图尺寸和原点，不匹配时启动失败而不会退化成空地图。保存采用临时文件替换，避免
 中断写入破坏已有文件。仿真默认由 `dense_pcd_accumulator` 单独生成 `merged_map.pcd`：
 它订阅 Gazebo 原始 `/iris_0/mid360/points` 和当前对齐里程计，按雷达外参逐帧变换并累积，
-不再经过 Faster-LIO 的 `point_filter_num: 3` 抽稀，也不做 `map_ros` 的 0.25 m 体素压缩；
-该节点只接管 `merged_map.pcd`，不改变 FUEL 占据图、LTAOM 先验或其它点云话题。需要恢复
-旧行为时可传 `dense_pcd_enabled:=false`。PCD 按当前对齐里程计的世界坐标直接拼接，因此再次
+不再经过 Faster-LIO 的 `point_filter_num: 3` 抽稀；保存和加载时按 `dense_pcd_voxel_leaf`
+（默认 0.1 m）做体素降采样，并在内存点数超过 `dense_pcd_compact_max_points`（默认 1000 万）
+时周期性压缩，避免文件随每次飞行无限膨胀。已知区域默认跳过累积（复用 `skip_known_cloud`），
+只有点或射线采样落在 UNKNOWN 体素的帧才追加。该节点只接管 `merged_map.pcd`，不改变 FUEL
+占据图、LTAOM 先验或其它点云话题。需要恢复旧行为时可传 `dense_pcd_enabled:=false`。PCD 按当前对齐里程计的世界坐标直接拼接，因此再次
 运行必须保持场景和局部坐标原点一致。FUEL 自己保存的 PCD 只是点云累积，不负责跨任意初始位姿
 重定位。仿真启用 `lio_enabled:=true` 时，前端定位与去畸变由 Faster-LIO 提供；未启用时
 使用 PX4 局部里程计。独立的 LTAOM/PCL 后端可另外执行历史地图匹配和位姿图校正，具体见下文。
